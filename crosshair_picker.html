@@ -45,8 +45,8 @@
   .hdr { display: flex; align-items: center; height: 56px; flex: none; }
 
   /* 1 - weapons */
-  #weapons { display: flex; flex-direction: column; background: var(--panel); padding: 0 10px 12px; overflow-y: auto; }
-  #weapons .hdr { justify-content: space-between; padding: 0 2px 0 10px; }
+  #weapons { display: flex; flex-direction: column; background: var(--panel); padding: 0 10px 12px; overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin; }
+  #weapons .hdr { justify-content: space-between; gap: 8px; padding: 0 2px 0 10px; }
   #weapons .head { font-size: 16px; font-weight: 600; }
   #all { height: 28px; padding: 0 8px; margin-right: -2px; }
   #all.on { background: color-mix(in srgb, var(--accent) 30%, var(--chip)); color: var(--sel-text); }
@@ -59,6 +59,16 @@
   .w.main .nm { color: var(--text); }
   .w.on .nm { color: var(--sel-text); font-weight: 600; }
   .w.missing .nm { color: var(--bad); }
+  /* your own list: drag a weapon to another place, or move it up/down with the arrow that shows on hover */
+  .w .move { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 24px; height: 24px; display: grid; place-items: center;
+             border-radius: 6px; background: inherit; color: var(--muted); opacity: 0; }
+  .w:hover .move, .w:focus-within .move { opacity: 1; }
+  .w .move:hover { background: var(--track); color: var(--text); }
+  .w .move svg { width: 12px; height: 12px; }
+  .w.dragging { opacity: .4; }
+  .w.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+  .w.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+  #others.drop-here > summary, #mainList.drop-here { background: color-mix(in srgb, var(--accent) 16%, transparent); border-radius: 8px; }
   #weapons details { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
   #weapons summary { display: flex; align-items: center; height: 36px; padding: 0 10px; border-radius: 8px; cursor: pointer; color: var(--muted); list-style: none; }
   #weapons summary:hover { color: var(--text); }
@@ -90,10 +100,11 @@
   .t img { display: block; width: var(--ts); height: var(--ts); border-radius: 10px; }
   .t:hover { box-shadow: 0 0 0 1px var(--muted); }
   .t.on { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--text); }
-  .t[data-uses]::after { content: "✓ " attr(data-uses); position: absolute; left: 4px; bottom: 4px; padding: 0 5px; border-radius: 9px;
+  .t[data-uses]::after { content: attr(data-uses) "×"; position: absolute; left: 4px; top: 4px; min-width: 18px; padding: 0 5px; border-radius: 9px; text-align: center;
                           background: var(--track); color: var(--text); font-size: 11px; font-weight: 600; line-height: 18px; pointer-events: none; }
-  .t[data-uses="1"]::after { content: "✓"; }
-  .t.kb:not(.on) { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+  .t:focus { outline: none; }
+  .t:focus-visible:not(.on) { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+  .t.on:focus-visible { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--text), 0 0 0 6px var(--accent); }
 
   .star { position: absolute; top: 0; right: 0; width: 26px; height: 26px; display: grid; place-items: center; font-size: 15px; color: #8d919c; opacity: 0; }
   .star:hover { color: var(--gold); }
@@ -278,7 +289,7 @@
   .fam:hover { background: color-mix(in srgb, var(--accent) 40%, var(--track)); }
   .t:not(:hover):not(.open) .fam { opacity: 0; }
   .fov { position: absolute; left: 6px; bottom: 4px; color: var(--muted); font-size: 11px; pointer-events: none; }
-  .t.member:not(.on):not(:hover):not(.kb) { box-shadow: inset 0 0 0 1px var(--track); }
+  .t.member:not(.on):not(:hover):not(:focus-visible) { box-shadow: inset 0 0 0 1px var(--track); }
   /* loadouts */
   #loadouts { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
   .lo { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; padding: 7px 10px; border-radius: 8px; text-align: left; }
@@ -295,7 +306,8 @@
   #loNew[hidden] { display: none; }
   .lo-empty { padding: 4px 10px; font-size: 12px; color: var(--muted); }
   .note { color: var(--muted); }
-  .folder { display: flex; align-items: center; gap: 8px; margin: 6px 0 18px; font-size: 13px; color: var(--muted); word-break: break-all; }
+  .setting { display: flex; align-items: center; gap: 8px; margin: 6px 0 18px; font-size: 13px; color: var(--muted); }
+  .folder { word-break: break-all; }
   #changeFolder { flex: none; }
   #gameHeight { height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--field); color: var(--text); font: inherit; }
   #closeSettings { height: 36px; padding: 0 18px; }
@@ -314,7 +326,7 @@
 <body>
 
 <aside id="weapons">
-  <div class="hdr"><b class="head">Weapons</b><button id="all" class="btn-ghost" title="Change all eight main weapons at once (Ctrl+click in the list picks some of them)">All weapons</button></div>
+  <div class="hdr"><b class="head">Weapons</b><button id="all" class="btn-ghost" title="Change every weapon in your list at once (Ctrl+click in the list picks some of them)">All weapons</button></div>
   <div id="mainList"></div>
   <details id="others"><summary>Other weapons</summary><div id="otherList"></div></details>
   <details id="loadouts"><summary>Loadouts</summary>
@@ -363,11 +375,11 @@
   <h2>Settings</h2>
   <div class="label">Theme</div>
   <div id="themes"></div>
-  <p class="note">After a change, reload in the game: F11 · type reload crosshairs · Enter · F11. From then on ↑ brings the command back.</p>
   <div class="label">Game resolution</div>
-  <p class="folder"><select id="gameHeight" title="The game draws crosshairs at 1/12 of its screen height, so the picker needs to know it"></select></p>
+  <p class="setting"><select id="gameHeight" title="The game draws crosshairs at 1/12 of its screen height, so the picker needs to know it"></select></p>
   <div class="label">Xero folder</div>
-  <p class="folder"><span id="folderPath"></span> <button id="changeFolder" class="btn-ghost" title="The next start asks for the Xero folder again">Change…</button></p>
+  <p class="setting folder"><span id="folderPath"></span> <button id="changeFolder" class="btn-ghost" title="The next start asks for the Xero folder again">Change…</button></p>
+  <p class="note">After a change, reload in the game: F11 · type reload crosshairs · Enter · F11. From then on ↑ brings the command back.</p>
   <button class="btn" id="closeSettings">Close</button>
 </dialog>
 
@@ -399,8 +411,8 @@ let seek = false;     // scroll the current crosshair into view on the next grid
 const openFamilies = new Set();  // look-alike families shown open
 let gridNames = null;
 let dragging = false;
-let hoverUndo = false;
-let lastSel = '';  // the selection "Other weapons" was last opened for  // the pointer is on Undo: the preview shows what it brings back
+let hoverUndo = false;  // the pointer is on Undo: the preview shows what it brings back
+let lastSel = '';  // the selection "Other weapons" was last opened for
 
 const isPlain = st => !st.colour && !st.glow && !st.outline && st.scale === 100 && !st.line;
 const img = (name, st, box, v) => `/img?f=${enc(name)}&box=${box}&v=${v || 0}&r=${S ? S.renderKey : ''}` + (isPlain(st) ? '' : `&s=${enc(JSON.stringify(st))}`);
@@ -543,7 +555,7 @@ $('#loName').oninput = () => { $('#loSave').textContent = 'Save'; };
 $('#loName').onkeydown = e => { if (e.key === 'Escape') { $('#loNew').hidden = true; $('#loAdd').hidden = false; } };
 
 function fillWeapons(box, list) {
-  const key = list.map(w => w.id + w.path + sel.includes(w.id) + w.missing).join();
+  const key = list.map(w => w.id + w.path + sel.includes(w.id) + w.missing + w.main).join();
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   box.textContent = '';
@@ -551,16 +563,25 @@ function fillWeapons(box, list) {
     const b = document.createElement('button');
     b.className = 'w' + (w.main ? ' main' : '') + (sel.includes(w.id) ? ' on' : '') + (w.missing ? ' missing' : '');
     b.dataset.id = w.id;
-    b.title = w.label + '\nCtrl+click: pick several weapons';
+    b.title = w.label + '\nCtrl+click: pick several weapons · drag or Alt+↑/↓ to change the order';
+    b.draggable = true;
     const i = new Image(30, 30);
     i.src = img(w.path, PLAIN, 30, w.v);
     i.alt = '';
+    i.draggable = false;
     const n = document.createElement('span');
     n.className = 'nm';
     n.textContent = w.name;
-    b.append(i, n);
+    const mv = document.createElement('span');
+    mv.className = 'move';
+    mv.setAttribute('aria-hidden', 'true');  // keyboard: Alt+↑ / Alt+↓ on the row
+    mv.title = w.main ? 'Move down to Other weapons' : 'Move up to your list';
+    mv.innerHTML = w.main ? ARROW_DOWN : ARROW_UP;
+    b.append(i, n, mv);
     box.append(b);
   }
+  const moved = refocus && [...box.children].find(b => b.dataset.id === refocus);
+  if (moved) { moved.focus(); refocus = null; }
 }
 
 function pickWeapon(id, add) {
@@ -583,7 +604,80 @@ function syncPicked() {  // the controls show the first picked weapon's look at 
 
 $('#weapons').addEventListener('click', e => {
   const b = e.target.closest('.w');
-  if (b) pickWeapon(b.dataset.id, e.ctrlKey || e.shiftKey);
+  if (!b) return;
+  if (e.target.closest('.move')) {  // the arrow: up into your list (at its end) or down to Other weapons
+    const cid = b.dataset.id.split('|')[0];
+    const mains = mainOrder().filter(c => c !== cid);
+    if (!weapon(b.dataset.id).main) mains.push(cid);
+    return post('/api/weapons', {main: mains});
+  }
+  pickWeapon(b.dataset.id, e.ctrlKey || e.shiftKey);
+});
+
+// The order of your list, by weapon (a weapon's zoomed row goes with it)
+const mainOrder = () => [...new Set(S.weapons.filter(w => w.main).map(w => w.id.split('|')[0]))];
+const ARROW_DOWN = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2v8M2.5 6.5 6 10l3.5-3.5"/></svg>';
+const ARROW_UP = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 10V2M2.5 5.5 6 2l3.5 3.5"/></svg>';
+let dragged = null;  // the weapon (by id) being dragged in the list
+let refocus = null;  // the row moved with the keyboard keeps the focus after the list is built again
+$('#weapons').addEventListener('dragstart', e => {
+  const b = e.target.closest('.w');
+  if (!b) return;
+  dragged = b.dataset.id;
+  b.classList.add('dragging');
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('application/x-xero-weapon', dragged);  // not text: a drop on Search types nothing
+});
+$('#weapons').addEventListener('dragend', () => {
+  dragged = null;
+  clearDrop();
+});
+const clearDrop = () => { for (const el of document.querySelectorAll('.dragging, .drop-before, .drop-after, .drop-here')) el.classList.remove('dragging', 'drop-before', 'drop-after', 'drop-here'); };
+const lowerHalf = (row, e) => { const b = row.getBoundingClientRect(); return e.clientY > b.top + b.height / 2; };
+$('#weapons').addEventListener('dragover', e => {
+  if (!dragged) return;
+  const row = e.target.closest('#mainList .w');
+  const others = e.target.closest('#others') && !e.target.closest('#mainList');
+  const list = e.target.closest('#mainList');
+  if (!row && !others && !list) return;
+  e.preventDefault();
+  for (const el of document.querySelectorAll('.drop-before, .drop-after, .drop-here')) el.classList.remove('drop-before', 'drop-after', 'drop-here');
+  if (row) row.classList.add(lowerHalf(row, e) ? 'drop-after' : 'drop-before');
+  else if (others) $('#others').classList.add('drop-here');
+  else $('#mainList').classList.add('drop-here');
+});
+$('#weapons').addEventListener('drop', e => {
+  if (!dragged) return;
+  e.preventDefault();
+  const cid = dragged.split('|')[0];
+  const row = e.target.closest('#mainList .w');
+  let mains = mainOrder().filter(c => c !== cid);
+  if (row) {  // upper half: before that weapon, lower half: after it
+    const at = mains.indexOf(row.dataset.id.split('|')[0]);
+    mains.splice(at < 0 ? mains.length : at + (lowerHalf(row, e) ? 1 : 0), 0, cid);
+  } else if (e.target.closest('#mainList')) mains.push(cid);  // on the list: at its end
+  // dropped on Other weapons: it leaves your list
+  dragged = null;
+  clearDrop();
+  if (row && row.dataset.id.split('|')[0] === cid) return;  // dropped on itself
+  post('/api/weapons', {main: mains});
+});
+// Keyboard: Alt+↑ / Alt+↓ moves the focused weapon in your list; Alt+↓ on the last one (or Alt+↑ under Other weapons) moves it across
+$('#weapons').addEventListener('keydown', e => {
+  const b = e.target.closest('.w');
+  if (!b || !e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const cid = b.dataset.id.split('|')[0];
+  const mains = mainOrder();
+  const at = mains.indexOf(cid);
+  const up = e.key === 'ArrowUp';
+  if (at < 0) { if (up) mains.push(cid); else return; }
+  else if (!up && at === mains.length - 1) { if (mains.length === 1) return; mains.splice(at, 1); }
+  else if (up && at === 0) return;
+  else { mains.splice(at, 1); mains.splice(at + (up ? -1 : 1), 0, cid); }
+  refocus = b.dataset.id;
+  post('/api/weapons', {main: mains});
 });
 
 $('#all').onclick = () => {
@@ -647,7 +741,7 @@ function renderGrid() {
       const d = document.createElement('div');
       d.className = 't';
       d.dataset.n = t.name;
-      d.tabIndex = 0;
+      d.tabIndex = -1;
       d.setAttribute('role', 'button');
       d.setAttribute('aria-label', plainName(t.name));
       const i = new Image();
@@ -721,11 +815,17 @@ function markTiles(list) {
     d.title = plainName(d.dataset.n) + (by && by.length ? `\nUsed by ${by.join(', ')}` : '')
       + '\nClick to use · right-click to remove';
   }
+  if (!grid.contains(document.activeElement) || !document.activeElement.classList.contains('t')) {
+    rove(grid.querySelector('.t.on') || grid.querySelector('.t'));  // Tab lands on the crosshair in use
+  }
   if (seek) {
     seek = false;
     const on = grid.querySelector('.t.on');
     if (on) on.scrollIntoView({block: 'nearest'});
   }
+}
+function rove(target) {  // only this tile is in the Tab order
+  for (const t of document.querySelectorAll('#grid .t')) t.tabIndex = t === target ? 0 : -1;
 }
 
 $('#grid').addEventListener('click', e => {
@@ -873,9 +973,9 @@ function showPreview(now, next, caption, nowSize, nextSize) {
     let size = '';
     if (b && a) {
       const pn = px(next, b, nextSize, bSize), po = px(now, a, nowSize, aSize);
-      size = `new ${pn} px (now ${po} px) on your screen`;
-      chip(`new ${pn} px`);
-      chip(`now ${po} px`, 'was');
+      size = pn === po ? `${pn} px on your screen, as now` : `new ${pn} px (now ${po} px) on your screen`;
+      chip(caption.undo ? `Undo → ${pn} px` : pn === po ? `${pn} px` : `new ${pn} px`);
+      if (pn !== po) chip(`now ${po} px`, 'was');
     } else if (a) {
       size = `${px(now, a, nowSize, aSize)} px on your screen`;
       chip(size);
@@ -937,7 +1037,7 @@ function renderPreview() {
   const u = S.undo;
   if (hoverUndo && u && u.path) {
     const uw = weapon(u.id) || w;
-    showPreview(img(uw.path, PLAIN, 0, uw.v), img(u.path, PLAIN, 0, u.v), {bold: 'Undo', name: u.text, tail: 'click Undo to bring it back'},
+    showPreview(img(uw.path, PLAIN, 0, uw.v), img(u.path, PLAIN, 0, u.v), {bold: 'Undo', name: u.look || u.text, text: u.text, undo: true},
                 measure(uw.base, uw.style, uw.v));
     return;
   }
@@ -1033,8 +1133,8 @@ function renderColours() {
   }
   $('#reset').hidden = (style.scale || 100) === 100 && !style.outline && !style.line;
   // Fine-tune, folded: what is set, in one line
-  const edge = ['no edge', 'thin edge', 'thick edge'][style.outline || 0] || '';
-  const line = style.line ? `line ${style.line > 0 ? '+' : ''}${style.line}` : '';
+  const edge = ['No edge', 'Thin edge', 'Thick edge'][style.outline || 0] || '';
+  const line = style.line ? `Line ${style.line > 0 ? '+' : ''}${style.line}` : '';
   $('#fine .sum').textContent = ws.length && !(same('scale') && same('outline') && same('line')) ? 'differs per weapon'
     : [`${style.scale || 100}%`, edge, line].filter(Boolean).join(' · ');
 }
@@ -1235,33 +1335,35 @@ document.addEventListener('keydown', e => {
   if (!tiles.length) return;
   const cols = getComputedStyle($('#grid')).gridTemplateColumns.split(' ').length;
   const step = {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols}[e.key];
-  const at = tiles.findIndex(t => t.classList.contains('kb'));
-  if (step) {
+  const at = tiles.indexOf(document.activeElement);  // the focused tile, if the keyboard is in the grid
+  const free = at >= 0 || [document.body, $('#grid'), $('#search')].includes(document.activeElement);
+  if (step && free) {
     if (e.target.id === 'search' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;  // moving the text cursor
     e.preventDefault();
     const from = at >= 0 ? at : Math.max(0, tiles.findIndex(t => t.classList.contains('on')));
     const next = tiles[at < 0 ? from : Math.min(tiles.length - 1, Math.max(0, from + step))];
-    for (const t of tiles) t.classList.toggle('kb', t === next);
+    rove(next);
+    next.focus({preventScroll: true});
     next.scrollIntoView({block: 'nearest'});
-    hover = next.dataset.n;
-    renderPreview();
-  } else if (e.key === 'Enter' && document.activeElement && document.activeElement.classList.contains('t')) {
-    e.preventDefault();
-    applyTile(document.activeElement);  // a tile reached with Tab
-  } else if (e.key === 'Enter' && at >= 0 && [document.body, $('#grid'), $('#search')].includes(document.activeElement)) {
+  } else if ((e.key === 'Enter' || e.key === ' ') && at >= 0) {
     e.preventDefault();
     applyTile(tiles[at]);
   } else if (e.key === 'Escape' && at >= 0) {
-    tiles[at].classList.remove('kb');
-    hover = null;
-    renderPreview();
+    tiles[at].blur();
   }
 });
-document.addEventListener('focusin', e => {  // the keyboard went elsewhere: the tile picked with the arrows lets go
-  if (!$('#grid').contains(e.target) && e.target !== $('#search')) for (const t of document.querySelectorAll('.t.kb')) t.classList.remove('kb');
+// The focused tile shows in the preview, as under the mouse
+$('#grid').addEventListener('focusin', e => {
+  const t = e.target.closest('.t');
+  if (!t || !t.matches(':focus-visible')) return;  // a click focuses too: the mouse already shows it
+  rove(t);
+  hover = t.dataset.n;
+  renderPreview();
 });
-$('#grid').addEventListener('mousemove', () => {
-  for (const t of document.querySelectorAll('.t.kb')) t.classList.remove('kb');  // the mouse takes over again
+$('#grid').addEventListener('focusout', e => {
+  if ($('#grid').contains(e.relatedTarget) || !e.target.matches('.t') || hover !== e.target.dataset.n || $('#grid').matches(':hover')) return;
+  hover = null;
+  renderPreview();
 });
 document.addEventListener('contextmenu', e => { if (e.target.tagName !== 'INPUT') e.preventDefault(); });
 

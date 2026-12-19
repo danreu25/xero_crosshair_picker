@@ -759,7 +759,7 @@ def style_label(style):
     scale, line = style.get("scale", 100), style.get("line") or 0
     words = []
     if style["colour"]:
-        words.append(base[:1].upper() + base[1:] if any(base == n for n, _ in COLOURS) else "Own colour")
+        words.append("Own colour" if re.fullmatch(r"[0-9a-f]{6}", base) else base[:1].upper() + base[1:])
     elif style["glow"] or style["outline"] or scale != 100 or line:
         words.append("Original colours")
     if style["glow"]:
@@ -1009,15 +1009,35 @@ class Picker:
         tiles.sort(key=lambda t: place[id(t)])
         self.tiles = tiles
 
+    def main_weapons(self):
+        """The weapons on top of the list, in your order (Settings: drag them, or move them with the arrows)."""
+        chosen = self.settings.get("main_weapons")
+        if isinstance(chosen, list) and chosen and all(isinstance(c, str) for c in chosen):
+            return chosen
+        return list(MAIN_WEAPONS)
+
+    def set_weapons(self, main=None, **_):
+        """Put these weapons on top of the list, in this order; every other one goes under Other weapons."""
+        with self.lock:
+            known = {iid.split("|")[0] for iid in self.rows}
+            main = [c for c in dict.fromkeys(str(c) for c in main or []) if c in known]
+            if not main:
+                raise UserError("Keep at least one weapon on top.")
+            self.settings["main_weapons"] = main
+            self.save_settings()
+            self.load_xml()
+            self.rev += 1
+
     def load_xml(self):
         self.xml_mtime = XML.stat().st_mtime_ns
-        rank = lambda s: MAIN_WEAPONS.index(s[0]) if s[0] in MAIN_WEAPONS else len(MAIN_WEAPONS)
+        mains = self.main_weapons()
+        rank = lambda s: mains.index(s[0]) if s[0] in mains else len(mains)
         rows = {}
         for cid, slot, path in sorted(parse_slots(read_xml()), key=rank):
             iid = f"{cid}|{slot}"
             if iid in rows or (cid in LINKED_ZOOM and slot == "secondary"):
                 continue
-            rows[iid] = {"weapon": NAMES.get(cid, cid) + SLOT_LABEL[slot], "path": path, "main": cid in MAIN_WEAPONS}
+            rows[iid] = {"weapon": NAMES.get(cid, cid) + SLOT_LABEL[slot], "path": path, "main": cid in mains}
         self.rows = rows
         self.selected = [i for i in self.selected if i in rows]
 
@@ -1052,7 +1072,7 @@ class Picker:
         iid, path = back[0]
         more = f" (+{len(back) - 1} more)" if len(back) > 1 else ""
         return {"text": f"{self.rows[iid]['weapon']} back to {self.readable(path)}{more}", "id": iid, "path": path,
-                "v": self.file_version(path)}
+                "v": self.file_version(path), "look": self.readable(path) + more}
 
     def display(self, path):
         gen = self.settings["generated"].get(path)
@@ -1647,7 +1667,8 @@ class Handler(BaseHTTPRequestHandler):
              "/api/favourite": "favourite", "/api/shot": "step_shot", "/api/toast": "set_toast", "/api/theme": "set_theme",
              "/api/remove": "remove", "/api/background": "set_background", "/api/loadout": "loadout",
              "/api/game_folder": "change_game_folder",
-             "/api/game_height": "set_game_height"}
+             "/api/game_height": "set_game_height",
+             "/api/weapons": "set_weapons"}
 
     def log_message(self, *_):
         pass

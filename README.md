@@ -25,7 +25,7 @@ or an Edge window if that's missing.
 
 ## Use
 
-1. Pick a weapon on the left (*All weapons* changes all eight at once; Ctrl+click picks some).
+1. Pick a weapon on the left (*All weapons* changes every weapon in your list at once; Ctrl+click picks some).
 2. Move over a crosshair to see it on your screenshots, click it to use it.
 3. Pick a colour and a glow, and *Fine-tune* size, edge and line if you like.
 4. Reload in the game: **F11**, type `reload crosshairs`, **Enter**, **F11**.
@@ -33,6 +33,8 @@ or an Edge window if that's missing.
 
 More:
 
+- **Your weapon list:** drag weapons to reorder them, or use the arrow that shows on hover: ↓ folds a weapon away
+  under *Other weapons*, ↑ brings it back up (keyboard: Alt+↑ / Alt+↓).
 - **Your own crosshairs:** put PNG files into the game's `crosshairs` folder; they show up right away.
 - **Remove a crosshair:** right-click its tile, then *Remove?*. It moves to `crosshairs\_removed`, and Undo brings it back.
 - **Own preview picture:** the picture button at the top right (a game screenshot works best).

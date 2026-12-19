@@ -389,7 +389,7 @@ def test_page(cp, picker, tmp):
         check("Drüberfahren zeigt, ändert aber nichts", xml() == before and "click to use" in dt.js("$('#caption').title"))
         check("beim Prüfen: neu auf beiden Hintergründen, 'now' als kleines Feld", dt.js("document.querySelectorAll('#view .cell').length") == 2
               and dt.js("document.querySelectorAll('.nowchip').length") == 1, str(dt.js("document.querySelectorAll('#view .cell').length")))
-        check("Größe in Bildschirm-Pixeln, neu gegen jetzt", "px (now" in dt.js("$('#caption').title"), dt.js("$('#caption').title"))
+        check("Größe in Bildschirm-Pixeln, neu gegen jetzt", any(w in dt.js("$('#caption').title") for w in ("px (now", "px on your screen, as now")), dt.js("$('#caption').title"))
         dt.call("Input.dispatchMouseEvent", type="mouseMoved", x=5, y=5)
         time.sleep(0.6)
         check("ohne Prüfen: nur jetzt, zwei Hintergründe (2 Felder)", dt.js("document.querySelectorAll('#view .cell').length") == 2)
@@ -441,6 +441,23 @@ def test_page(cp, picker, tmp):
         check("Vorschau bleibt beim Drüberfahren stehen, 'now' als kleines Feld",
               dt.js("document.querySelectorAll('#view .cell').length") == cells and dt.js("!!document.querySelector('.nowchip')"))
         dt.call("Input.dispatchMouseEvent", type="mouseMoved", x=5, y=5)
+        # keyboard after a click: the arrow moves on, Enter uses the tile it moved to (not the clicked one)
+        x3, y3, right = dt.js("(() => {const ts = [...document.querySelectorAll('#grid .t')]; const t = ts[3]; t.scrollIntoView({block: 'center'}); const b = t.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2, ts[4].dataset.n];})()")
+        for kind in ("mousePressed", "mouseReleased"):
+            dt.call("Input.dispatchMouseEvent", type=kind, x=x3, y=y3, button="left", clickCount=1)
+        dt.call("Input.dispatchMouseEvent", type="mouseMoved", x=5, y=5)
+        time.sleep(0.5)
+        dt.call("Input.dispatchKeyEvent", type="rawKeyDown", key="ArrowRight", code="ArrowRight", windowsVirtualKeyCode=39)
+        dt.call("Input.dispatchKeyEvent", type="keyUp", key="ArrowRight", code="ArrowRight", windowsVirtualKeyCode=39)
+        dt.call("Input.dispatchKeyEvent", type="keyDown", key="Enter", code="Enter", windowsVirtualKeyCode=13, text="\r")
+        dt.call("Input.dispatchKeyEvent", type="keyUp", key="Enter", code="Enter", windowsVirtualKeyCode=13)
+        end = time.time() + 5
+        while dt.js("(document.querySelector('#grid .t.on') || {dataset: {}}).dataset.n") != right and time.time() < end:
+            time.sleep(0.1)
+        check("Tastatur nach Klick: Pfeil weiter, Enter nimmt die neue Kachel",
+              dt.js("(document.querySelector('#grid .t.on') || {dataset: {}}).dataset.n") == right
+              and dt.js("[...document.querySelectorAll('#grid .t')].filter(t => t.tabIndex === 0).length") == 1,
+              dt.js("(document.querySelector('#grid .t.on') || {dataset: {}}).dataset.n") + " statt " + right)
         before_random = xml()
         click('#random')
         end = time.time() + 5
@@ -475,6 +492,20 @@ def test_page(cp, picker, tmp):
 
 def test_page_fixes(dt, cp, picker):
     print("5d. Meldungen und Strg+Z")
+    # your list with the keyboard: Alt+Down moves the focused weapon one place down and it keeps the focus
+    order = picker.main_weapons()
+    dt.js("document.querySelector('#mainList .w').focus()")
+    first_id = dt.js("document.querySelector('#mainList .w').dataset.id")
+    dt.call("Input.dispatchKeyEvent", type="rawKeyDown", key="ArrowDown", code="ArrowDown", windowsVirtualKeyCode=40, modifiers=1)
+    dt.call("Input.dispatchKeyEvent", type="keyUp", key="ArrowDown", code="ArrowDown", windowsVirtualKeyCode=40, modifiers=1)
+    end = time.time() + 5
+    while picker.main_weapons()[:2] != [order[1], order[0]] and time.time() < end:
+        time.sleep(0.1)
+    time.sleep(0.5)
+    check("Alt+↓ schiebt die Waffe eins runter, Fokus bleibt", picker.main_weapons()[:2] == [order[1], order[0]]
+          and dt.js("document.activeElement.dataset.id") == first_id, str(picker.main_weapons()[:3]))
+    check("Pfeil zum Verschieben nimmt keinen Platz weg", dt.js("getComputedStyle(document.querySelector('#mainList .w .move')).position") == "absolute")
+    picker.set_weapons(main=order)
     before_msg = (picker.message, picker.saved)
     errors = len(dt.errors)
     used = {r["path"] for r in picker.rows.values()} | {picker.settings["generated"][r["path"]]["base"]
@@ -754,6 +785,16 @@ def test_review(cp, picker, tmp):
     picker.shots = shots
     check("ohne Screenshots: ein neutrales Feld mit Hinweis", st == {"scenes": [""], "noShots": True}, f"{st}")
     check("Hotkeys sind aus, solange nicht eingeschaltet", not picker.settings.get("hotkeys"))
+
+    # your own weapon list: order and which are on top
+    order = picker.main_weapons()
+    other = next(i.split("|")[0] for i, r in picker.rows.items() if not r["main"])
+    picker.set_weapons(main=[other, order[1], order[0]])
+    tops = [r["weapon"] for r in picker.rows.values() if r["main"]]
+    check("eigene Waffenliste: Reihenfolge und welche oben stehen", tops[0] == cp.NAMES.get(other, other)
+          and not picker.rows[next(i for i in picker.rows if i.startswith(order[2] + "|"))]["main"], ", ".join(tops))
+    picker.set_weapons(main=order)
+    check("eigene Waffenliste zurückgesetzt", picker.main_weapons() == order)
 
     # another screen resolution set by hand: everything is drawn for it, and Auto goes back
     side = picker.side
