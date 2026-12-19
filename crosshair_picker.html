@@ -1,0 +1,1333 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Crosshair Picker</title>
+<meta name="theme-color" content="#131418">
+<link rel="icon" href="/favicon.ico">
+<style>
+  :root {
+    --bg: #131418; --panel: #1b1d22; --tile: #202228; --line: #33363e; --track: #454a55;
+    --chip: #262930; --field: #262930; --sel: #272a36; --sel-text: #ffffff; --icon: transparent;
+    --text: #ececf1; --muted: #8d919c; --accent: #8b7cff; --gold: #ffd166; --bad: #ff6b6b; --ok: #3ddc84;
+  }
+
+  /* Themes change the controls. Crosshair tiles (--tile) and the preview stay dark in all of them,
+     so white crosshairs look as they do in the game. What is selected is marked in the text colour,
+     never in the accent: a crosshair can have any colour, the mark must not look like one. */
+  :root[data-theme="ocean"] { --bg: #10151c; --panel: #161d26; --chip: #1f2833; --field: #1f2833; --line: #2a3644; --track: #3a4a5c;
+    --text: #e8eef5; --muted: #8a97a8; --accent: #3aa8ff; --sel: #1c2a3a; --sel-text: #ffffff; }
+  :root[data-theme="mint"] { --bg: #111614; --panel: #18201c; --chip: #212b26; --field: #212b26; --line: #2c3832; --track: #3c4b43;
+    --text: #e7f2ec; --muted: #8a9a91; --accent: #2fd39a; --sel: #1e2c26; --sel-text: #ffffff; }
+  :root[data-theme="black"] { --bg: #000000; --panel: #0a0a0c; --chip: #17181b; --field: #17181b; --line: #26272c; --track: #3a3b42;
+    --text: #ececf1; --muted: #8d919c; --accent: #8b7cff; --sel: #1c1d26; --sel-text: #ffffff; }
+  :root[data-theme="light"] { --bg: #eef0f4; --panel: #ffffff; --chip: #e6e8ee; --field: #e6e8ee; --line: #d3d7df; --track: #c3c8d2;
+    --text: #1b1d22; --muted: #5f6571; --accent: #6a5cf0; --sel: #e9e7fb; --sel-text: #1b1d22; --icon: #23252b; --ok: #1f9d57; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: grid; grid-template-columns: clamp(196px, 16vw, 232px) minmax(300px, 1fr) clamp(360px, 28vw, 440px); grid-template-rows: minmax(0, 1fr);
+    background: var(--bg); color: var(--text); overflow: hidden; user-select: none;
+    font: 14px/1.4 "Segoe UI", system-ui, sans-serif;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
+  input { font: inherit; color: inherit; }
+  ::-webkit-scrollbar { width: 10px; }
+  ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 5px; border: 2px solid transparent; background-clip: content-box; }
+  .label { font-size: 12px; font-weight: 600; letter-spacing: .06em; color: var(--muted); text-transform: uppercase; }
+  /* two kinds of button: filled, and quiet until you point at it. Round pills are only for the tabs. */
+  .btn, .btn-ghost { height: 32px; padding: 0 12px; border-radius: 8px; font-size: 13px; white-space: nowrap; }
+  .btn { background: var(--chip); }
+  .btn:hover:not(:disabled) { background: var(--line); }
+  .btn-ghost { color: var(--muted); }
+  .btn-ghost:hover, .btn-ghost.on { background: var(--chip); color: var(--text); }
+  /* one header row across the three columns */
+  .hdr { display: flex; align-items: center; height: 56px; flex: none; }
+
+  /* 1 - weapons */
+  #weapons { display: flex; flex-direction: column; background: var(--panel); padding: 0 10px 12px; overflow-y: auto; }
+  #weapons .hdr { justify-content: space-between; padding: 0 2px 0 10px; }
+  #weapons .head { font-size: 16px; font-weight: 600; }
+  #all { height: 28px; padding: 0 8px; margin-right: -2px; }
+  #all.on { background: color-mix(in srgb, var(--accent) 30%, var(--chip)); color: var(--sel-text); }
+  .w { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; height: 42px; flex: none; padding: 0 10px; border-radius: 8px; text-align: left; }
+  .w:hover { background: var(--chip); }
+  .w.on { background: color-mix(in srgb, var(--accent) 16%, var(--chip)); }
+  .w.on::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--accent); }
+  .w img { width: 30px; height: 30px; flex: none; background: var(--icon); border-radius: 8px; -webkit-mask-image: radial-gradient(circle closest-side, #000 72%, transparent 100%); }
+  .w .nm { overflow: hidden; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: var(--muted); }
+  .w.main .nm { color: var(--text); }
+  .w.on .nm { color: var(--sel-text); font-weight: 600; }
+  .w.missing .nm { color: var(--bad); }
+  #weapons details { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
+  #weapons summary { display: flex; align-items: center; height: 36px; padding: 0 10px; border-radius: 8px; cursor: pointer; color: var(--muted); list-style: none; }
+  #weapons summary:hover { color: var(--text); }
+  #weapons summary::after { content: ""; width: 6px; height: 6px; margin: -3px 0 0 9px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+  #weapons details[open] summary::after { margin-top: 3px; transform: rotate(-135deg); }
+
+  /* 2 - crosshairs */
+  #pick { display: flex; flex-direction: column; min-width: 0; padding: 0 20px; }
+  #bar { gap: 12px; padding: 0 15px 0 5px; }  /* right: 5 px tile ring + 10 px scrollbar */
+  #tabs { display: flex; flex-wrap: nowrap; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  #tabs::-webkit-scrollbar { display: none; }
+  .tab { flex: none; height: 32px; padding: 0 12px; border-radius: 16px; color: var(--muted); white-space: nowrap; }
+  .tab:hover { color: var(--text); }
+  #search {
+    margin-left: 8px; flex: 0 1 200px; min-width: 120px; height: 32px; padding: 0 12px 0 32px; border-radius: 16px;
+    background: var(--field) 11px center / 14px no-repeat; border: 1px solid transparent; outline: 0;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%238d919c' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='7' cy='7' r='4.5'/%3E%3Cpath d='M10.5 10.5 14 14'/%3E%3C/svg%3E");
+  }
+  #search:focus { border-color: var(--accent); }
+  #search::placeholder { color: var(--muted); }
+  #grid {
+    --ts: 84px;  /* tile size, as tileSize() in the script */
+    flex: 1; overflow-y: auto; padding: 5px 5px 32px; align-content: start;
+    -webkit-mask-image: linear-gradient(#000 calc(100% - 40px), transparent);
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--ts), 1fr)); gap: 8px; scrollbar-gutter: stable;
+  }
+  .t { position: relative; aspect-ratio: 1; display: flex; align-items: center; justify-content: center; background: var(--tile); border-radius: 10px; cursor: pointer;
+       box-shadow: inset 0 0 0 1px #ffffff08; }
+  .t img { display: block; width: var(--ts); height: var(--ts); border-radius: 10px; }
+  .t:hover { box-shadow: 0 0 0 1px var(--muted); }
+  .t.on { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--text); }
+  .t[data-uses]::after { content: "✓ " attr(data-uses); position: absolute; left: 4px; bottom: 4px; padding: 0 5px; border-radius: 9px;
+                          background: var(--track); color: var(--text); font-size: 11px; font-weight: 600; line-height: 18px; pointer-events: none; }
+  .t[data-uses="1"]::after { content: "✓"; }
+  .t.kb:not(.on) { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+
+  .star { position: absolute; top: 0; right: 0; width: 26px; height: 26px; display: grid; place-items: center; font-size: 15px; color: #8d919c; opacity: 0; }
+  .star:hover { color: var(--gold); }
+  .t:hover .star { opacity: 1; }
+  .t.fav .star { opacity: 1; color: var(--gold); }
+  /* removing: right-click a tile, then confirm on the bar that appears */
+  .del { display: none; position: absolute; bottom: 4px; left: 4px; right: 4px; padding: 3px 0; border-radius: 6px;
+         background: var(--bad); color: #fff; font-size: 11px; font-weight: 600; text-align: center; }
+  .t.arm .del { display: block; }
+  #empty { grid-column: 1 / -1; padding: 40px 10px; color: var(--muted); text-align: center; }
+  @media (min-width: 1800px) {
+    #grid { --ts: 104px; }
+    body { grid-template-columns: 232px minmax(300px, 1fr) 480px; }
+  }
+
+  /* 3 - preview and colour */
+  #look { display: flex; flex-direction: column; background: var(--panel); padding: 0 16px 16px; min-height: 0; overflow: hidden auto; container-type: inline-size; }
+  #look .hdr { justify-content: space-between; gap: 8px; }
+  #title { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #look .tools { display: flex; align-items: center; gap: 4px; flex: none; }
+  #picture { display: inline-flex; align-items: center; gap: 7px; }
+  #picture svg { width: 15px; height: 15px; flex: none; }
+  #gear, #reset { display: inline-grid; place-items: center; }
+  #gear { width: 32px; padding: 0; }
+  #gear svg, #reset svg { width: 16px; height: 16px; }
+  .star svg, .tab svg { width: 14px; height: 14px; }
+  .tab svg { margin: 0 5px -2px 0; }
+  #nopic { display: none; padding: 0 8px; }
+  #nopic.show { display: inline-block; }
+  /* the preview fills what the controls leave, up to a limit, and never changes its layout while you point at things */
+  #view { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 2px; flex: 1 1 0; width: 100%; min-height: 44cqw; max-height: min(560px, 62vh);
+          overflow: hidden; border-radius: 10px; background: #000 center no-repeat; cursor: pointer; }
+  #view.stack { grid-template-rows: 1fr 1fr; }
+  /* while you check something: what the weapon has now, small, in the corner of the first scene */
+  .nowchip { position: absolute; left: 6px; bottom: 6px; width: 64px; height: 64px; overflow: hidden; border-radius: 8px;
+             box-shadow: 0 0 0 1px #ffffff40, 0 2px 10px #0009; pointer-events: none; }
+  .nowchip .in { position: absolute; left: 0; top: 0; background: #000 center no-repeat; }
+  .nowchip i { position: absolute; left: 3px; top: 3px; padding: 0 4px; border-radius: 3px; background: #000b; color: #fff; font: 600 10px/14px "Segoe UI", sans-serif; letter-spacing: .06em; }
+  .cell { position: relative; min-height: 0; overflow: hidden; background: #000 center no-repeat; }
+  .cell.empty { background: #5a5e66; }
+  .cell img { position: absolute; max-width: none; pointer-events: none; }
+  .cell > span { position: absolute; left: 6px; top: 5px; padding: 1px 6px; border-radius: 4px; background: #000a; color: #fff; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; }
+  #caption { display: flex; align-items: center; gap: 8px; flex: none; height: 22px; margin-top: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+  #caption .px { flex: none; color: color-mix(in srgb, var(--text) 80%, transparent); font-weight: 500; }
+  #caption .px.was { color: var(--muted); font-weight: 400; }
+  #caption > * + *::before { content: "·"; margin-right: 8px; color: var(--muted); font-weight: 400; }
+  #caption .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* under the preview: one grid, every row a name on the left and its control on the right */
+  #fx { display: flex; flex-direction: column; gap: 4px; flex: none; margin-top: 12px; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  /* one palette, two rows of six: original, the colours, your own */
+  #dots { display: grid; grid-template-columns: repeat(6, minmax(0, 32px)); justify-content: space-between; gap: 10px 4px; }
+  @container (min-width: 500px) { #dots { grid-template-columns: repeat(6, 40px); gap: 12px 0; } }
+  .dot { position: relative; width: 100%; aspect-ratio: 1; border-radius: 50%; flex: none; overflow: hidden; }
+  .dot:hover { transform: scale(1.12); }
+  #dots.glowing .dot[data-name]:not(.orig) { background: radial-gradient(circle, color-mix(in srgb, var(--c) 50%, #fff) 0 36%, var(--c) 37% 60%, transparent 61%), #101114 !important;
+                                             box-shadow: 0 0 7px 1px color-mix(in srgb, var(--c) 70%, transparent); }
+  #dots.glowing .dot[data-name].on:not(.orig) { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--text), 0 0 10px 3px color-mix(in srgb, var(--c) 60%, transparent); }
+  .dot.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--text); }
+  .dot.orig { background: radial-gradient(circle, #fff 0 18%, #111 19% 27%, transparent 28%), var(--chip); box-shadow: inset 0 0 0 1.5px var(--muted); }
+  .dot.orig.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--text); }
+  #custom { background: conic-gradient(#ff3b3b, #ffd400, #2bdc4a, #00d5ff, #3d6bff, #d04bff, #ff3b3b); cursor: pointer; }
+  #custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  .slider { display: grid; grid-template-columns: 62px 1fr 44px; align-items: center; gap: 8px; min-height: 36px; }
+  .slider.steps { grid-template-columns: 62px 1fr; }
+  .slider.size { grid-template-columns: 62px 1fr; }
+  .slider.size .ctl { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .slider.size input { flex: 1; min-width: 0; }
+  .slider.size output { flex: none; width: 40px; }
+  .slider[hidden] { display: none; }
+  .slider > span { color: var(--muted); }
+  .slider output { color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
+  /* 20 px tall to grab; the visible track is a 4 px line, filled up to the thumb */
+  input[type=range] { --p: 0%; --d: 0%; -webkit-appearance: none; appearance: none; width: 100%; height: 20px; background: transparent; outline: 0; cursor: pointer; }
+  input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px;
+    background: linear-gradient(to right, transparent calc(var(--d) - 1px), var(--muted) calc(var(--d) - 1px) calc(var(--d) + 1px), transparent calc(var(--d) + 1px)),
+                linear-gradient(to right, var(--accent) 0 var(--p), var(--track) var(--p) 100%); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: #fff; border: 2px solid var(--panel); box-shadow: 0 0 0 1px var(--accent); }
+  input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--text); }
+  /* a few fixed steps: buttons side by side instead of a slider with bare numbers */
+  .seg { display: grid; grid-template-columns: repeat(60, minmax(0, 1fr)); padding: 2px; border-radius: 8px; background: var(--chip); }
+  .seg button { grid-column: span 60; min-width: 0; height: 28px; margin: 0 1px; border-radius: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .seg button:hover:not(:disabled):not(.on) { color: var(--text); }
+  .seg button.on, .tab.on { background: color-mix(in srgb, var(--accent) 30%, var(--chip)); color: var(--sel-text); font-weight: 600; }
+  .seg button[hidden] { display: none; }
+  /* Fine-tune: the rarely used controls, one line until you open it; the line says what is set */
+  #fine { margin-top: 2px; }
+  #fine > summary { display: flex; align-items: center; gap: 8px; height: 34px; cursor: pointer; list-style: none; color: var(--muted); }
+  #fine > summary::-webkit-details-marker { display: none; }
+  #fine > summary > span:first-child { width: 62px; flex: none; }
+  #fine > summary .sum { flex: 1; color: var(--text); font-size: 13px; }
+  #fine > summary::after { content: ""; width: 6px; height: 6px; margin: -3px 4px 0 0; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+  #fine[open] > summary::after { margin-top: 3px; transform: rotate(-135deg); }
+  #fine > summary:hover { color: var(--text); }
+  #fine[open] > summary .sum { visibility: hidden; }
+  #limit { display: none; padding: 4px 0 0; font-size: 12px; color: var(--muted); }
+  #limit.show { display: block; }
+  #reset { width: 32px; height: 32px; padding: 0; margin-right: -4px; }
+  #reset[hidden] { display: block; visibility: hidden; }
+  /* what happened, and how to load it in the game: one card right under the controls, Undo inside it */
+  #state { display: flex; align-items: center; gap: 12px; flex: none; margin-top: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--chip);
+           transition: background .6s, border-color .6s; }
+  #look > #fx { margin-bottom: 16px; }
+  #state.idle { background: none; border-color: transparent; padding-left: 2px; }
+  #state.flash { background: color-mix(in srgb, var(--accent) 26%, var(--chip)); border-color: var(--accent); transition: none; }
+  #undo:hover { background: color-mix(in srgb, var(--track) 75%, var(--text)); }
+  #state:has(#msg:empty):has(#undo:disabled) { visibility: hidden; }
+  #msg { position: relative; flex: 1; min-width: 0; min-height: 40px; font-size: 13px; display: flex; flex-direction: column; justify-content: center; gap: 6px;
+         padding: 2px 0; color: var(--muted); }
+  #msg.saved { color: var(--text); }
+  #msg.saved .first { font-weight: 600; }
+  #msg .first { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  #msg.saved .first::before { content: ""; display: inline-block; width: 8px; height: 8px; margin: 0 8px 1px 0; border-radius: 50%; background: var(--ok); }
+  #msg.undone .first::before { background: var(--muted); }
+  #msg.saved.fresh .first::before { animation: pop .45s ease-out; }
+  @keyframes pop { 0% { transform: scale(1); } 35% { transform: scale(2.1); box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 35%, transparent); } 100% { transform: scale(1); } }
+  #msg.bad { color: var(--bad); }
+  #msg .keys { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; white-space: nowrap; }
+  #msg kbd { padding: 0 7px; border-radius: 5px; background: transparent; color: var(--text); font-size: 12.5px; font-weight: 600; line-height: 22px;
+            box-shadow: inset 0 0 0 1px var(--track), inset 0 -2px 0 var(--track); }
+  #msg .keys span { color: var(--muted); }
+  #msg .keys .how { margin-right: 2px; font-size: 12px; }
+  #undo { flex: none; height: 32px; padding: 0 16px; background: var(--track); color: var(--text); font-weight: 600; }
+  #undo:disabled { display: none; }
+
+  dialog:focus { outline: 0; }
+  dialog { padding: 22px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+  dialog::backdrop { background: #000a; }
+  dialog h2 { margin: 0 0 14px; font-size: 18px; }
+  dialog table { border-spacing: 0 8px; }
+  dialog td:first-child { padding-right: 18px; }
+  kbd { padding: 1px 6px; border-radius: 5px; background: var(--chip); font: inherit; }
+  #themes { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 20px; }
+  .theme { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 84px; padding: 8px 6px; border-radius: 10px; background: var(--chip); }
+  .theme.on { box-shadow: 0 0 0 2px var(--text); font-weight: 600; }
+  .theme i { display: flex; width: 60px; height: 26px; border-radius: 6px; overflow: hidden; box-shadow: 0 0 0 1px var(--line); }
+  .theme i b { flex: 1; }
+  /* small windows: tighter, nothing scrolls but the grid */
+  @media (max-width: 1100px) { .tab .long { display: none; } .tab[data-tab="★"] { width: 32px; padding: 0; } }
+  @media (max-width: 1180px) {
+    .tab { padding: 0 9px; }
+    #bar { gap: 6px; }
+    #search { flex: 0 0 32px; width: 32px; min-width: 32px; height: 32px; padding: 0 0 0 30px; margin-left: 2px; cursor: pointer; background-color: transparent; border-color: var(--line); background-position: 8px center; }
+    #search:focus, #search:not(:placeholder-shown) { width: auto; }
+    #search:hover, #search:focus { background-color: var(--field); }
+    #search::placeholder { color: transparent; }
+    #search:focus, #search:not(:placeholder-shown) { flex-basis: 140px; padding-right: 12px; cursor: text; }
+  }
+  @media (max-height: 780px) {
+    #view { min-height: 36cqw; }
+    #fx { gap: 2px; margin-top: 8px; }
+    .slider { min-height: 34px; }
+    #state { margin-top: 12px; }
+  }
+  /* 1440p and up: everything a step bigger, not only the tiles */
+  @media (min-width: 2200px) {
+    body { grid-template-columns: 260px minmax(300px, 1fr) clamp(480px, 24vw, 600px); }
+    #view { max-height: min(640px, 60vh); }
+    .slider > span, #fine > summary { font-size: 15px; color: color-mix(in srgb, var(--text) 70%, var(--muted)); }
+    #caption, #limit { font-size: 14px; }
+    .label { font-size: 13px; }
+    #msg kbd { font-size: 13px; line-height: 24px; }
+    #title, #weapons .head { font-size: 18px; }
+    #grid { --ts: 128px; }
+    body { font-size: 16px; }
+    .hdr { height: 64px; }
+    .w { height: 46px; }
+    .w img { width: 34px; height: 34px; }
+    .seg button { height: 34px; font-size: 15px; }
+    .tab, #search, .btn, .btn-ghost { height: 36px; }
+    #msg { font-size: 14px; }
+  }
+  /* Random */
+  #random { display: inline-flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
+  #random svg { width: 16px; height: 16px; }
+  #random.roll svg { animation: roll .45s ease-out; }
+  @keyframes roll { 0% { transform: rotate(0); } 100% { transform: rotate(360deg); } }
+  @media (max-width: 1180px) { #random span { display: none; } }
+  /* look-alike families: one tile, "+2" opens the others (other fields of view) */
+  .fam { position: absolute; right: 4px; bottom: 4px; min-width: 22px; height: 18px; padding: 0 5px; border-radius: 9px;
+         background: var(--track); color: var(--text); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; cursor: pointer; }
+  .fam:hover { background: color-mix(in srgb, var(--accent) 40%, var(--track)); }
+  .t:not(:hover):not(.open) .fam { opacity: 0; }
+  .fov { position: absolute; left: 6px; bottom: 4px; color: var(--muted); font-size: 11px; pointer-events: none; }
+  .t.member:not(.on):not(:hover):not(.kb) { box-shadow: inset 0 0 0 1px var(--track); }
+  /* loadouts */
+  #loadouts { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
+  .lo { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; padding: 7px 10px; border-radius: 8px; text-align: left; }
+  .lo:hover { background: var(--chip); }
+  .lo.on .nm::after { content: "  ✓ active"; color: var(--ok); font-size: 11px; }
+  .lo .nm { font-size: 13px; }
+  .lo .ic { display: flex; gap: 2px; }
+  .lo .ic img { width: 20px; height: 20px; border-radius: 4px; background: var(--tile); }
+  .lo .x { position: absolute; right: 6px; top: 6px; width: 22px; height: 22px; border-radius: 6px; color: var(--muted); opacity: 0; line-height: 22px; text-align: center; }
+  .lo:hover .x { opacity: 1; }
+  .lo .x:hover { background: var(--track); color: var(--bad); }
+  .lo .x.arm { opacity: 1; width: auto; padding: 0 6px; background: var(--bad); color: #fff; font-size: 11px; font-weight: 600; }
+  #loNew { display: flex; gap: 6px; padding: 6px 4px 0; }
+  #loNew[hidden] { display: none; }
+  .lo-empty { padding: 4px 10px; font-size: 12px; color: var(--muted); }
+  .note { color: var(--muted); }
+  .folder { display: flex; align-items: center; gap: 8px; margin: 6px 0 18px; font-size: 13px; color: var(--muted); word-break: break-all; }
+  #changeFolder { flex: none; }
+  #gameHeight { height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--field); color: var(--text); font: inherit; }
+  #closeSettings { height: 36px; padding: 0 18px; }
+  #loAdd { margin: 4px 0 0; }
+  #loName { flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid transparent; background: var(--field); outline: 0; font-size: 13px; }
+  #loName:focus { border-color: var(--accent); }
+  #loSave { flex: none; height: 30px; }
+  @media (min-height: 1100px) {
+    #view { max-height: min(900px, 66vh); }
+    #state { margin-top: 0; }
+  }
+  :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  input[type=range]:focus-visible, #search:focus-visible { outline: 0; }
+</style>
+</head>
+<body>
+
+<aside id="weapons">
+  <div class="hdr"><b class="head">Weapons</b><button id="all" class="btn-ghost" title="Change all eight main weapons at once (Ctrl+click in the list picks some of them)">All weapons</button></div>
+  <div id="mainList"></div>
+  <details id="others"><summary>Other weapons</summary><div id="otherList"></div></details>
+  <details id="loadouts"><summary>Loadouts</summary>
+    <div id="loadoutList"></div>
+    <button id="loAdd" class="btn-ghost" title="Remember every weapon's crosshair as it is now">+ Save current</button>
+    <form id="loNew" hidden><input id="loName" maxlength="30" placeholder="Name" spellcheck="false" autocomplete="off"><button id="loSave" class="btn-ghost">Save</button></form>
+  </details>
+</aside>
+
+<main id="pick">
+  <div id="bar" class="hdr">
+    <span id="tabs"></span>
+    <input id="search" type="search" placeholder="Search" title="Search by file name" aria-label="Search" spellcheck="false">
+    <button id="random" class="btn-ghost" title="Surprise me: a random crosshair from this tab, with a random colour and glow"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="12" height="12" rx="3"/><g fill="currentColor" stroke="none"><circle cx="5.3" cy="5.3" r="1.1"/><circle cx="10.7" cy="10.7" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="10.7" cy="5.3" r="1.1"/><circle cx="5.3" cy="10.7" r="1.1"/></g></svg><span>Random</span></button>
+  </div>
+  <div id="grid"></div>
+</main>
+
+<section id="look">
+  <div class="hdr">
+    <div id="title"></div>
+    <span class="tools">
+      <button id="picture" class="btn-ghost" title="Check the crosshair on a picture of your own (a game screenshot works best)" aria-label="Own picture"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="1.7" y="2.7" width="12.6" height="10.6" rx="2"/><circle cx="5.6" cy="6.3" r="1.2"/><path d="m2.2 12 3.6-3.4 2.6 2.2 2.2-2 3.2 3"/></svg></button>
+      <button id="nopic" class="btn-ghost" title="Back to the game screenshots">✕</button>
+      <button id="gear" class="btn-ghost" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
+    </span>
+    <input id="picfile" type="file" accept="image/*" hidden>
+  </div>
+  <div id="view" title="Click for other backgrounds"></div>
+  <div id="caption"></div>
+  <div id="fx">
+    <div class="slider steps"><span>Colour</span><div id="dots"></div></div>
+    <div class="slider steps" title="The crosshair shines in its colour: Soft is the hand-made look, Strong and Max a bright neon that stays tight to the lines">
+      <span>Glow</span><div class="seg" id="power"></div></div>
+    <details id="fine"><summary><span>Fine-tune</span><span class="sum"></span></summary>
+      <div class="slider size"><span>Size</span><div class="ctl"><input id="scale" type="range" min="25" max="300" step="5"><output></output><button id="reset" class="btn-ghost" title="Size, edge and line back to normal"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a5 5 0 1 0 1.5-3.6"/><path d="M3 2.5v3h3"/></svg></button></div></div>
+      <div class="slider steps" title="Dark edge around the crosshair (most crosshairs already have a thin one)"><span>Edge</span><div class="seg" id="outline"></div></div>
+      <div class="slider steps" title="Lines thinner or thicker, in screen pixels. Only the steps that keep every gap open are offered."><span>Line</span><div class="seg" id="line"></div></div>
+      <div id="limit">That's the largest this crosshair can get: the game draws it inside a fixed square.</div>
+    </details>
+  </div>
+  <div id="state"><div id="msg"></div><button id="undo" class="btn" title="Ctrl+Z">Undo</button></div>
+</section>
+
+<dialog id="settings" tabindex="-1" autofocus>
+  <h2>Settings</h2>
+  <div class="label">Theme</div>
+  <div id="themes"></div>
+  <p class="note">After a change, reload in the game: F11 · type reload crosshairs · Enter · F11. From then on ↑ brings the command back.</p>
+  <div class="label">Game resolution</div>
+  <p class="folder"><select id="gameHeight" title="The game draws crosshairs at 1/12 of its screen height, so the picker needs to know it"></select></p>
+  <div class="label">Xero folder</div>
+  <p class="folder"><span id="folderPath"></span> <button id="changeFolder" class="btn-ghost" title="The next start asks for the Xero folder again">Change…</button></p>
+  <button class="btn" id="closeSettings">Close</button>
+</dialog>
+
+
+<script>
+const $ = s => document.querySelector(s);
+const enc = encodeURIComponent;
+const PLAIN = {colour: null, name: 'original', glow: 0, strength: 60, outline: 0, glow_colour: null, scale: 100, line: 0, neon: 0};
+const TABS = ['Dots', 'Crosses', 'Circles', 'Other', '★'];
+const FAV = '★';
+const STAR = '<svg viewBox="0 0 16 16" fill="currentColor"><path d="m8 1.6 1.9 4 4.4.5-3.3 3 .9 4.3L8 11.2l-3.9 2.2.9-4.3-3.3-3 4.4-.5z"/></svg>';
+const wide = matchMedia('(min-width: 1800px)');
+const huge = matchMedia('(min-width: 2200px)');
+const tileSize = () => (huge.matches ? 128 : wide.matches ? 104 : 84);  // as --ts in the style sheet
+const tileImg = (t, st) => {  // twice the game size (three times on 1440p+), times the display scaling: sharp everywhere
+  const ratio = window.devicePixelRatio || 1;
+  return img(t.name, st, Math.round(tileSize() * ratio), t.v) + '&z=' + Math.max(1, Math.round((huge.matches ? 3 : 2) * ratio));
+};
+
+let S = null;          // last state from the backend
+let sel = [];          // selected weapon ids
+let style = {...PLAIN};  // what the colour row shows
+let tab = null;
+let query = '';
+let hover = null;      // crosshair under the mouse
+let hoverStyle = null; // colour under the mouse / slider being dragged
+let gridKey = '';
+let seek = false;     // scroll the current crosshair into view on the next grid render
+const openFamilies = new Set();  // look-alike families shown open
+let gridNames = null;
+let dragging = false;
+let hoverUndo = false;
+let lastSel = '';  // the selection "Other weapons" was last opened for  // the pointer is on Undo: the preview shows what it brings back
+
+const isPlain = st => !st.colour && !st.glow && !st.outline && st.scale === 100 && !st.line;
+const img = (name, st, box, v) => `/img?f=${enc(name)}&box=${box}&v=${v || 0}&r=${S ? S.renderKey : ''}` + (isPlain(st) ? '' : `&s=${enc(JSON.stringify(st))}`);
+const weapon = id => S.weapons.find(w => w.id === id);
+const first = () => (sel.length ? weapon(sel[0]) : null);
+
+let queue = Promise.resolve();
+let pending = 0;  // requests sent and not answered yet
+function post(path, body) {  // one request at a time, in the order you made them; the page shows your click at once
+  pending++;
+  const run = queue.then(() => send(path, body));
+  queue = run.catch(() => {});
+  if (S) render();
+  return run;
+}
+
+async function send(path, body) {
+  try {
+    const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+    const j = await r.json().catch(() => ({error: `The picker answered with an error (${r.status}). See log.txt in %LOCALAPPDATA%\\XeroCrosshairPicker.`}));
+    pending--;
+    if (j.state) setState(j.state);      // first: drawing the state rewrites the message line
+    if (j.error) showMsg(j.error, 'bad');
+    return j;
+  } catch (e) {
+    pending = Math.max(0, pending - 1);
+    showMsg('The picker is not running any more. Start it again.', 'bad');
+    return {};
+  }
+}
+
+function setState(st) {
+  if (S && st.boot === S.boot && st.rev < S.rev) return;  // an older answer that arrived late
+  S = st;
+  if (!pending) sel = st.selected.filter(weapon);  // more clicks on the way: keep what you picked meanwhile
+  else sel = sel.filter(weapon);
+  if (document.documentElement.dataset.theme !== st.theme && !(st.theme === 'night' && !document.documentElement.dataset.theme)) applyTheme(st.theme);
+  if (!tab) { tab = startTab(); seek = true; }  // open where the weapon's crosshair is
+  syncStyle();
+  render();
+}
+
+function tileOf(w) {
+  return w && (S.tiles.find(x => x.name === w.base) || S.tiles.find(x => x.shape === w.shape));
+}
+
+function startTab() {
+  const t = tileOf(S.weapons.find(x => x.id === S.selected[0]) || S.weapons[0]);
+  return t ? t.kind : 'Crosses';
+}
+
+function syncStyle() {
+  if (dragging || pending) return;
+  const w = first();
+  if (w) style = {...w.style};
+}
+
+function render() {
+  renderWeapons();
+  try { markPressed(); } catch (e) { /* only for screen readers */ }
+  renderTabs();
+  renderGrid();
+  renderColours();
+  renderPreview();
+  renderState();
+}
+
+// what is chosen, for screen readers too (the look comes from the "on" class)
+function markPressed() {
+  for (const b of document.querySelectorAll('.w, .tab, .dot, .seg button, #all')) b.setAttribute('aria-pressed', b.classList.contains('on'));
+}
+
+/* ---- 1: weapons ---- */
+
+function renderWeapons() {
+  renderLoadouts();
+  fillWeapons($('#mainList'), S.weapons.filter(w => w.main));
+  fillWeapons($('#otherList'), S.weapons.filter(w => !w.main));
+  const selKey = sel.join();
+  if (selKey !== lastSel && sel.some(id => !weapon(id).main)) $('#others').open = true;
+  lastSel = selKey;
+  const mains = S.weapons.filter(w => w.main);
+  $('#all').classList.toggle('on', mains.every(w => sel.includes(w.id)));
+}
+
+function renderLoadouts() {
+  const box = $('#loadoutList');
+  const key = JSON.stringify(S.loadouts);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.textContent = '';
+  if (!S.loadouts.length) {
+    const e = document.createElement('div');
+    e.className = 'lo-empty';
+    e.textContent = 'Save how all your weapons look now, and switch back with one click.';
+    box.append(e);
+  }
+  for (const lo of S.loadouts) {
+    const b = document.createElement('button');
+    b.className = 'lo' + (lo.current ? ' on' : '');
+    b.title = `Put back loadout ${lo.name}`;
+    const n = document.createElement('span');
+    n.className = 'nm';
+    n.textContent = lo.name;
+    const ic = document.createElement('span');
+    ic.className = 'ic';
+    lo.paths.forEach((p, i) => { const im = new Image(20, 20); im.alt = ''; im.src = img(p, PLAIN, 20, lo.v[i]); ic.append(im); });
+    const x = document.createElement('span');
+    x.className = 'x';
+    x.textContent = '✕';
+    x.title = 'Delete this loadout';
+    b.append(n, ic, x);
+    b.onclick = e => {
+      if (e.target === x) {  // two clicks: the first asks
+        if (x.classList.contains('arm')) post('/api/loadout', {action: 'delete', name: lo.name});
+        else { x.classList.add('arm'); x.textContent = 'Delete?'; }
+        return;
+      }
+      post('/api/loadout', {action: 'load', name: lo.name});
+    };
+    b.onmouseleave = () => { x.classList.remove('arm'); x.textContent = '✕'; };
+    box.append(b);
+  }
+}
+$('#loAdd').onclick = () => { $('#loAdd').hidden = true; $('#loNew').hidden = false; $('#loName').focus(); };
+$('#loNew').onsubmit = e => {
+  e.preventDefault();
+  const name = $('#loName').value.trim();
+  const save = $('#loSave');
+  if (name && S.loadouts.some(l => l.name === name) && save.textContent !== 'Replace?') {
+    save.textContent = 'Replace?';
+    return;
+  }
+  post('/api/loadout', {action: 'save', name}).then(j => {
+    if (j && !j.error) { $('#loName').value = ''; $('#loNew').hidden = true; $('#loAdd').hidden = false; }
+  });
+  save.textContent = 'Save';
+};
+$('#loName').oninput = () => { $('#loSave').textContent = 'Save'; };
+$('#loName').onkeydown = e => { if (e.key === 'Escape') { $('#loNew').hidden = true; $('#loAdd').hidden = false; } };
+
+function fillWeapons(box, list) {
+  const key = list.map(w => w.id + w.path + sel.includes(w.id) + w.missing).join();
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.textContent = '';
+  for (const w of list) {
+    const b = document.createElement('button');
+    b.className = 'w' + (w.main ? ' main' : '') + (sel.includes(w.id) ? ' on' : '') + (w.missing ? ' missing' : '');
+    b.dataset.id = w.id;
+    b.title = w.label + '\nCtrl+click: pick several weapons';
+    const i = new Image(30, 30);
+    i.src = img(w.path, PLAIN, 30, w.v);
+    i.alt = '';
+    const n = document.createElement('span');
+    n.className = 'nm';
+    n.textContent = w.name;
+    b.append(i, n);
+    box.append(b);
+  }
+}
+
+function pickWeapon(id, add) {
+  if (add) sel = sel.includes(id) ? (sel.length > 1 ? sel.filter(x => x !== id) : sel) : [...sel, id];
+  else {
+    sel = [id];
+    // show the weapon's crosshair: switch tab when it isn't in the open one
+    const t = tileOf(weapon(id));
+    if (t && !query && !shownTiles().some(x => x.name === t.name || x.shape === t.shape)) tab = t.kind;
+    seek = true;
+  }
+  syncPicked();
+  post('/api/select', {rows: sel});
+}
+
+function syncPicked() {  // the controls show the first picked weapon's look at once, before the picker answers
+  const w = first();
+  if (w) style = {...w.style};
+}
+
+$('#weapons').addEventListener('click', e => {
+  const b = e.target.closest('.w');
+  if (b) pickWeapon(b.dataset.id, e.ctrlKey || e.shiftKey);
+});
+
+$('#all').onclick = () => {
+  const mains = S.weapons.filter(w => w.main).map(w => w.id);
+  sel = mains.every(id => sel.includes(id)) ? [sel[0] && mains.includes(sel[0]) ? sel[0] : mains[0]] : mains;
+  syncPicked();
+  post('/api/select', {rows: sel});
+};
+
+/* ---- 2: crosshairs ---- */
+
+function renderTabs() {
+  const box = $('#tabs');
+  if (!box.children.length) {
+    for (const t of TABS) {
+      const b = document.createElement('button');
+      b.className = 'tab';
+      b.textContent = t;
+      if (t === FAV) { b.innerHTML = STAR; const long = document.createElement('span'); long.className = 'long'; long.textContent = 'Favourites'; b.append(long); b.title = 'Favourites'; }
+      b.dataset.tab = t;
+      b.onclick = () => {
+        tab = t;
+        query = $('#search').value = '';
+        post('/api/tab', {tab: t});
+      };
+      box.append(b);
+    }
+  }
+  [...box.children].forEach(b => b.classList.toggle('on', !query && b.dataset.tab === tab));
+}
+
+function shownTiles() {
+  let list = S.tiles;
+  if (style.colour) list = list.filter(t => !t.extra);  // hand-made two-colour art looks like its plain sibling once tinted
+  if (query) return list.filter(t => t.search.includes(query));
+  if (tab === FAV) return list.filter(t => S.favourites.includes(t.name));
+  return list.filter(t => t.kind === tab);
+}
+
+function renderGrid() {
+  const grid = $('#grid');
+  const all = shownTiles();
+  const famSize = new Map();
+  for (const t of all) if (t.family) famSize.set(t.family, (famSize.get(t.family) || 0) + 1);
+  const inUse = new Set(sel.map(id => weapon(id).base));  // a weapon's crosshair is never folded away
+  const list = query ? all : all.filter(t => !t.family || t.lead || openFamilies.has(t.family) || inUse.has(t.name));
+  const key = [tab, query, JSON.stringify(style), S.tilesRev, tileSize(), [...openFamilies].join(), window.devicePixelRatio].join('|');
+  const names = list.map(t => t.name).join('|');
+  if (names !== gridNames) gridKey = '';  // other pictures: build the grid again
+  if (key !== gridKey && names === gridNames) {
+    // same pictures in another colour: swap them in place, so nothing flickers
+    gridKey = key;
+    const tiles = grid.querySelectorAll('.t img');
+    list.forEach((t, i) => { tiles[i].src = tileImg(t, style); });
+  } else if (key !== gridKey) {
+    const newTab = !gridKey.startsWith(tab + '|' + query + '|');
+    gridKey = key;
+    gridNames = names;
+    grid.textContent = '';
+    for (const t of list) {
+      const d = document.createElement('div');
+      d.className = 't';
+      d.dataset.n = t.name;
+      d.tabIndex = 0;
+      d.setAttribute('role', 'button');
+      d.setAttribute('aria-label', plainName(t.name));
+      const i = new Image();
+      i.loading = 'lazy';
+      i.alt = '';
+      i.src = tileImg(t, style);
+      const s = document.createElement('span');
+      s.className = 'star';
+      s.innerHTML = STAR;
+      s.title = 'Favourite';
+      const x = document.createElement('span');
+      x.className = 'del';
+      x.textContent = 'Remove?';
+      d.append(i, s, x);
+      if (t.family && famSize.get(t.family) > 1 && !query) {
+        const open = openFamilies.has(t.family);
+        if (t.lead) {
+          const f = document.createElement('span');
+          f.className = 'fam';
+          f.textContent = open ? '−' : '+' + (famSize.get(t.family) - 1);
+          f.title = open ? 'Fold the other fields of view away' : 'Show the same crosshair for the other fields of view (60° / 90°)';
+          d.append(f);
+        }
+        if (open) d.classList.add('open');
+        if (open || !t.lead) {
+          const v = document.createElement('span');
+          v.className = 'fov';
+          v.textContent = t.fov;
+          d.append(v);
+          if (!t.lead) d.classList.add('member');
+        }
+      }
+      grid.append(d);
+    }
+    if (!list.length) {
+      const e = document.createElement('div');
+      e.id = 'empty';
+      e.textContent = tab === FAV && !query ? 'No favourites yet. Move over a crosshair and click its ★.'
+        : query ? 'Nothing found.' : 'None of this kind in your crosshairs folder.';
+      grid.append(e);
+    }
+    if (newTab) grid.scrollTop = 0;
+  }
+  markTiles(list);
+}
+
+// the marks on the tiles (worn by the picked weapons, used by main weapons, favourites) without rebuilding the pictures
+function markTiles(list) {
+  const grid = $('#grid');
+  const ring = new Set();
+  for (const id of sel) {
+    const w = weapon(id);
+    const t = list.find(x => x.name === w.base) || list.find(x => x.shape === w.shape);
+    if (t) ring.add(t.name);
+  }
+  const used = new Map();  // tile -> the weapons that have it
+  for (const w of S.weapons.filter(x => x.main)) {
+    const t = list.find(x => x.name === w.base) || list.find(x => x.shape === w.shape && !x.extra);
+    if (t) used.set(t.name, [...(used.get(t.name) || []), w.name]);
+  }
+  for (const w of S.weapons.filter(x => !x.main)) {
+    const t = list.find(x => x.name === w.base) || list.find(x => x.shape === w.shape && !x.extra);
+    if (t && !used.has(t.name)) used.set(t.name, []);  // other weapons: only blocks removing
+  }
+  for (const d of grid.querySelectorAll('.t')) {
+    const by = used.get(d.dataset.n);
+    d.classList.toggle('on', ring.has(d.dataset.n));
+    d.classList.toggle('used', !!by);
+    d.classList.toggle('fav', S.favourites.includes(d.dataset.n));
+    if (by && by.length) d.dataset.uses = by.length; else delete d.dataset.uses;
+    d.title = plainName(d.dataset.n) + (by && by.length ? `\nUsed by ${by.join(', ')}` : '')
+      + '\nClick to use · right-click to remove';
+  }
+  if (seek) {
+    seek = false;
+    const on = grid.querySelector('.t.on');
+    if (on) on.scrollIntoView({block: 'nearest'});
+  }
+}
+
+$('#grid').addEventListener('click', e => {
+  const t = e.target.closest('.t');
+  if (!t) return;
+  if (e.target.closest('.fam')) {
+    const fam = (S.tiles.find(x => x.name === t.dataset.n) || {}).family;
+    if (openFamilies.has(fam)) openFamilies.delete(fam); else openFamilies.add(fam);
+    renderGrid();
+  } else if (e.target.closest('.star')) post('/api/favourite', {name: t.dataset.n});
+  else if (e.target.closest('.del')) post('/api/remove', {name: t.dataset.n});
+  else applyTile(t);
+});
+function applyTile(t) {
+  for (const o of document.querySelectorAll('.t.on')) o.classList.remove('on');
+  t.classList.add('on');
+  post('/api/apply', {rows: sel, base: t.dataset.n, style});
+}
+// Removing is out of the way of fast clicks: right-click a tile, then confirm on the bar that appears.
+$('#grid').addEventListener('contextmenu', e => {
+  const t = e.target.closest('.t');
+  if (!t) return;
+  const armed = t.classList.contains('arm');
+  for (const o of document.querySelectorAll('.t.arm')) disarm(o);
+  if (t.classList.contains('used')) showMsg('A weapon uses this crosshair. Pick another one for it first.', '');
+  else if (!armed) t.classList.add('arm');
+});
+function disarm(t) {
+  t.classList.remove('arm');
+}
+wide.addEventListener('change', () => S && renderGrid());
+huge.addEventListener('change', () => S && renderGrid());
+$('#grid').addEventListener('mouseout', e => {
+  const t = e.target.closest('.t.arm');
+  if (t && !t.contains(e.relatedTarget)) disarm(t);
+});
+$('#grid').addEventListener('mouseover', e => {
+  const t = e.target.closest('.t');
+  if (t && hover !== t.dataset.n) {
+    hover = t.dataset.n;
+    renderPreview();
+  }
+});
+$('#grid').addEventListener('mouseleave', () => {
+  hover = null;
+  renderPreview();
+});
+$('#search').addEventListener('input', e => {
+  query = e.target.value.trim().toLowerCase();
+  renderTabs();
+  renderGrid();
+});
+
+/* ---- 3: preview and colour ---- */
+
+const shotBg = name => (name ? `url(/shot?n=${enc(name)}&r=${S.renderKey})` : 'none');
+const pxCache = new Map();
+let previewKey = '', token = 0;
+
+function screenPx(url, image) {
+  // width of the visible crosshair on your screen: the picture already has the game's size
+  if (pxCache.has(url)) return pxCache.get(url);
+  const c = document.createElement('canvas');
+  c.width = image.naturalWidth;
+  c.height = image.naturalHeight;
+  const g = c.getContext('2d');
+  g.drawImage(image, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height).data;
+  let lo = c.width, hi = -1;
+  for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
+    if (d[(y * c.width + x) * 4 + 3] >= 128) { lo = Math.min(lo, x); hi = Math.max(hi, x); }
+  }
+  const px = hi < 0 ? 0 : hi - lo + 1;
+  pxCache.set(url, px);
+  return px;
+}
+
+function loadImage(url) {
+  return new Promise(done => {
+    if (!url) return done(null);
+    const i = new Image();
+    i.onload = () => done(i);
+    i.onerror = () => done(null);
+    i.src = url;
+  });
+}
+
+// now: the weapon's crosshair; next: what you are checking (hover, colour, slider) or null.
+// Each is shown on two game scenes with a player under it; while checking, "now" sits above "new".
+let dpr = window.devicePixelRatio || 1;
+addEventListener('resize', () => {
+  dpr = window.devicePixelRatio || 1;
+  if (S) { renderPreview(); renderGrid(); }  // the cells changed size; another display: sharper tiles
+});
+
+const glowFree = st => ({...st, glow: 0, neon: 0, glow_colour: null});
+const measure = (name, st, v) => (st && st.glow ? img(name, glowFree(st), 0, v) : null);
+
+function showPreview(now, next, caption, nowSize, nextSize) {
+  const key = [now, next, ...S.scenes, JSON.stringify(caption), $('#view').clientWidth, $('#view').clientHeight].join('|');
+  if (key === previewKey) return;
+  previewKey = key;
+  const t = ++token;
+  Promise.all([loadImage(now), loadImage(next), loadImage(nowSize), loadImage(nextSize)]).then(([a, b, aSize, bSize]) => {
+    const px = (url, image, sizeUrl, sizeImage) => (sizeImage ? screenPx(sizeUrl, sizeImage) : screenPx(url, image));
+    if (t !== token) return;
+    const view = $('#view');
+    const stack = S.scenes.length === 2 && view.clientHeight > view.clientWidth * 0.8;  // tall box: two scenes one above the other, never thin slivers
+    view.classList.toggle('stack', stack);
+    view.style.gridTemplateColumns = stack ? '1fr' : `repeat(${S.scenes.length}, 1fr)`;
+    view.textContent = '';
+    const rows = [['', next && b ? next : now, next && b ? b : a]];
+    for (const [label, url, probe] of rows) {
+      for (const [n, bg] of S.scenes.entries()) {
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.style.backgroundImage = shotBg(bg);
+        cell.classList.toggle('empty', !bg);
+        if (dpr !== 1) cell.style.backgroundSize = `${720 / dpr}px ${720 / dpr}px`;
+        if (label) {
+          const tag = document.createElement('span');
+          tag.textContent = label;
+          cell.append(tag);
+        }
+        view.append(cell);
+        if (probe) {
+          const im = new Image();
+          im.alt = '';
+          im.src = url;
+          // one picture pixel = one screen pixel: CSS pixels are bigger when Windows scales the display
+          const w = probe.naturalWidth / dpr, h = probe.naturalHeight / dpr;
+          im.style.width = w + 'px';
+          im.style.height = h + 'px';
+          im.style.left = Math.floor((cell.clientWidth - w) / 2 * dpr) / dpr + 'px';
+          im.style.top = Math.floor((cell.clientHeight - h) / 2 * dpr) / dpr + 'px';
+          cell.append(im);
+          if (next && a && n === 0) cell.append(nowChip(cell, now, a));
+        }
+      }
+    }
+    // Under the preview: the size on screen as a chip, then the name. The whole description is the tooltip.
+    const cap = $('#caption');
+    cap.textContent = '';
+    const chip = (text, cls) => { const c = document.createElement('span'); c.className = 'px ' + (cls || ''); c.textContent = text; cap.append(c); };
+    let size = '';
+    if (b && a) {
+      const pn = px(next, b, nextSize, bSize), po = px(now, a, nowSize, aSize);
+      size = `new ${pn} px (now ${po} px) on your screen`;
+      chip(`new ${pn} px`);
+      chip(`now ${po} px`, 'was');
+    } else if (a) {
+      size = `${px(now, a, nowSize, aSize)} px on your screen`;
+      chip(size);
+    }
+    const name = document.createElement('span');
+    name.className = 'nm';
+    name.textContent = S.noShots ? 'No game screenshots found: take one in Xero, or use Own picture'
+      : [caption.name, caption.tail].filter(Boolean).join(' · ');
+    cap.append(name);
+    cap.title = [size, caption.bold, caption.text, caption.tail].filter(Boolean).join(' · ');
+  });
+}
+
+// "now": the middle of the first scene with the weapon's crosshair as it is, 1:1, in a small box in the corner
+function nowChip(cell, url, probe) {
+  const box = document.createElement('div');
+  box.className = 'nowchip';
+  const inner = document.createElement('div');
+  inner.className = 'in';
+  inner.style.width = cell.clientWidth + 'px';
+  inner.style.height = cell.clientHeight + 'px';
+  inner.style.backgroundImage = cell.style.backgroundImage;
+  inner.style.backgroundSize = cell.style.backgroundSize;
+  if (cell.classList.contains('empty')) inner.style.background = '#5a5e66';
+  inner.style.left = 32 - cell.clientWidth / 2 + 'px';
+  inner.style.top = 32 - cell.clientHeight / 2 + 'px';
+  const im = new Image();
+  im.alt = '';
+  im.src = url;
+  const w = probe.naturalWidth / dpr, h = probe.naturalHeight / dpr;
+  Object.assign(im.style, {position: 'absolute', width: w + 'px', height: h + 'px',
+                           left: Math.floor((cell.clientWidth - w) / 2 * dpr) / dpr + 'px', top: Math.floor((cell.clientHeight - h) / 2 * dpr) / dpr + 'px'});
+  inner.append(im);
+  const tag = document.createElement('i');
+  tag.textContent = 'NOW';
+  box.append(inner, tag);
+  return box;
+}
+
+const COLOUR_WORDS = /\b(white|weiss|weis|black|schwarz|colou?r(ed)?|red|rot|blue|blau|green|gruen|pink)\b/gi;
+const plainName = n => {  // "maxz_white.png" -> "Maxz", as the picker names it
+  const words = (n || '').replace(/\.[a-z]+$/i, '').replace(/[_-]+/g, ' ').trim();
+  const t = words.replace(COLOUR_WORDS, '').replace(/\s+/g, ' ').trim() || words;
+  return t.charAt(0).toUpperCase() + t.slice(1);
+};
+
+function renderPreview() {
+  const w = first();
+  const title = $('#title');
+  const mains = S.weapons.filter(x => x.main).map(x => x.id);
+  title.textContent = !w ? 'Pick a weapon' : sel.length > 1 && mains.every(id => sel.includes(id)) ? 'All weapons'
+    : sel.length > 1 ? `${sel.length} weapons` : w.name;
+  title.title = sel.length > 1 ? sel.map(id => weapon(id).name).join(', ') : '';
+  const st = hoverStyle || style;
+  if (!w) {
+    showPreview(null, null, {text: ''});
+    return;
+  }
+  const u = S.undo;
+  if (hoverUndo && u && u.path) {
+    const uw = weapon(u.id) || w;
+    showPreview(img(uw.path, PLAIN, 0, uw.v), img(u.path, PLAIN, 0, u.v), {bold: 'Undo', name: u.text, tail: 'click Undo to bring it back'},
+                measure(uw.base, uw.style, uw.v));
+    return;
+  }
+  const now = img(w.path, PLAIN, 0, w.v);
+  const hv = (S.tiles.find(t => t.name === hover) || {}).v;
+  if (hover) {
+    showPreview(now, img(hover, st, 0, hv), {bold: hover, name: plainName(hover), tail: 'click to use'},
+                measure(w.base, w.style, w.v), measure(hover, st, hv));
+  } else if (hoverStyle) {
+    showPreview(now, img(w.base, st, 0, w.v), {text: w.label, name: plainName(w.base)}, measure(w.base, w.style, w.v), measure(w.base, st, w.v));
+  } else {
+    showPreview(now, null, {text: sel.length > 1 ? sel.map(id => weapon(id).name).join(', ') : w.label,
+                            name: sel.length > 1 ? `${sel.length} weapons` : plainName(w.base)}, measure(w.base, w.style, w.v));
+  }
+}
+
+function renderColours() {
+  const dots = $('#dots');
+  if (!dots.children.length) {
+    const swatch = (cls, name, title, rgb) => {
+      const b = document.createElement('button');
+      b.className = 'dot' + (cls ? ' ' + cls : '');
+      b.title = title;
+      b.dataset.name = name;
+      if (rgb) { b.style.background = `rgb(${rgb})`; b.style.setProperty('--c', `rgb(${rgb})`); }
+      b.onclick = () => useColour(rgb, name);
+      b.onmouseenter = () => { hoverStyle = withColour(rgb, name); renderPreview(); };
+      b.onmouseleave = () => { hoverStyle = null; renderPreview(); };
+      dots.append(b);
+    };
+    swatch('orig', 'original', 'Original colours', null);
+    for (const [name, rgb] of S.colours) if (rgb) swatch('', name, name[0].toUpperCase() + name.slice(1), rgb);
+    const c = document.createElement('label');
+    c.className = 'dot';
+    c.id = 'custom';
+    c.title = 'Your own colour';
+    const input = document.createElement('input');
+    input.type = 'color';
+    input.setAttribute('aria-label', 'Your own colour');
+    input.onchange = () => {
+      const v = input.value;
+      useColour([1, 3, 5].map(i => parseInt(v.slice(i, i + 2), 16)), v.slice(1));
+    };
+    c.append(input);
+    dots.append(c);
+    const power = $('#power');
+    for (const [name, size, strength, neon] of [['off', 0, 60, 0], ...S.glowLevels]) {
+      const b = document.createElement('button');
+      b.textContent = name[0].toUpperCase() + name.slice(1);
+      b.dataset.level = name;
+      b.style.gridColumn = `span ${60 / (S.glowLevels.length + 1)}`;
+      const next = () => withLevel(name, size, strength, neon);
+      b.onclick = () => { style = next(); applyStyle(); };
+      b.onmouseenter = () => { hoverStyle = next(); renderPreview(); };
+      b.onmouseleave = () => { hoverStyle = null; renderPreview(); };
+      power.append(b);
+    }
+    setupSliders();
+  }
+  const swatchName = (style.name || '').replace(/ glow$/, '');  // "dark blue glow" (older files): the dark blue swatch
+  const known = new Set(['original', ...S.colours.map(c => c[0])]);
+  for (const b of document.querySelectorAll('#dots .dot[data-name]')) b.classList.toggle('on', b.dataset.name === swatchName);
+  const own = !known.has(swatchName) && (style.glow_colour || style.colour);
+  $('#custom').classList.toggle('on', !!own);
+  $('#custom').style.background = own ? `rgb(${style.glow_colour || style.colour})` : '';  // your colour once you picked one
+  const level = style.glow ? glowLevel(style)[0] : 'off';
+  $('#dots').classList.toggle('glowing', !!style.glow);
+  // several weapons that differ in a value: no option shows as chosen for it
+  const ws = sel.length > 1 && !pending ? sel.map(weapon).filter(Boolean) : [];
+  const same = f => ws.every(w => JSON.stringify(w.style[f]) === JSON.stringify(ws[0].style[f]));
+  if (ws.length && !same('name')) for (const b of document.querySelectorAll('#dots .dot')) b.classList.remove('on');
+  const mixedGlow = ws.length && !(same('glow') && same('neon') && same('strength'));
+  for (const b of $('#power').children) b.classList.toggle('on', !mixedGlow && b.dataset.level === level);
+  const w = first();
+  const biggest = w ? w.maxScale : 300;
+  const scale = $('#scale');
+  scale.max = biggest;
+  scale.value = style.scale || 100;
+  showScale();
+  const [thinnest, thickest] = (w && w.lineRange) || [-1, 4];
+  $('#line').closest('.slider').hidden = thinnest === thickest && !style.line;  // nothing to change here
+  for (const b of $('#line').children) b.hidden = +b.dataset.v < thinnest || +b.dataset.v > thickest;
+  for (const id of ['outline', 'line']) {
+    for (const b of $('#' + id).children) b.classList.toggle('on', (!ws.length || same(id)) && +b.dataset.v === (style[id] || 0));
+  }
+  $('#limit').classList.toggle('show', biggest < 300 && style.scale >= biggest);
+  for (const seg of document.querySelectorAll('#outline, #line')) {  // equal parts of the same 60 columns
+    const shown = [...seg.children].filter(b => !b.hidden);
+    for (const b of shown) {
+      b.style.gridColumn = `span ${60 / shown.length}`;
+      if (b.dataset.short) b.textContent = shown.length > 3 ? b.dataset.short : b.dataset.long;  // many steps: the short words
+    }
+  }
+  $('#reset').hidden = (style.scale || 100) === 100 && !style.outline && !style.line;
+  // Fine-tune, folded: what is set, in one line
+  const edge = ['no edge', 'thin edge', 'thick edge'][style.outline || 0] || '';
+  const line = style.line ? `line ${style.line > 0 ? '+' : ''}${style.line}` : '';
+  $('#fine .sum').textContent = ws.length && !(same('scale') && same('outline') && same('line')) ? 'differs per weapon'
+    : [`${style.scale || 100}%`, edge, line].filter(Boolean).join(' · ');
+}
+
+try { $('#fine').open = localStorage.getItem('fine') === '1'; } catch (e) { /* closed */ }
+$('#fine').addEventListener('toggle', () => { try { localStorage.setItem('fine', $('#fine').open ? '1' : '0'); } catch (e) { /* not remembered */ } });
+
+function showScale() {
+  const el = $('#scale');
+  el.nextElementSibling.textContent = el.value + '%';
+  el.style.setProperty('--p', (el.value - el.min) / (el.max - el.min) * 100 + '%');
+  el.style.setProperty('--d', (100 - el.min) / (el.max - el.min) * 100 + '%');  // where 100 % (normal) is
+}
+
+
+// One palette: a swatch is the crosshair's colour, and with a glow the glow's deep tone, the crosshair a light
+// tint of it (like the "pink glow" look). Glow Off · Soft · Strong · Max only says how much it shines.
+const tint = rgb => rgb.map(v => Math.round(v + (255 - v) * 0.5));
+const swatchRgb = name => (S.colours.find(c => c[0] === (name || '').replace(/ glow$/, '')) || [])[1] || null;
+const baseOf = st => swatchRgb(st.name) || st.glow_colour || st.colour || null;  // the swatch behind a style
+const glowLevel = st => {  // the strength step a style is on (neon tells Strong and Max; else the nearest strength)
+  const lv = S.glowLevels;
+  if (st.neon) return lv.find(l => l[3] === st.neon) || lv[0];
+  return lv.reduce((best, l) => (Math.abs(l[2] - (st.strength || 60)) < Math.abs(best[2] - (st.strength || 60)) ? l : best), lv[0]);
+};
+const lookName = name => (S.looks.some(l => l[0] === name) ? name.replace(/ glow$/, '') : name);
+
+function withColour(rgb, name) {
+  if (!style.glow) return {...style, colour: rgb, name, glow_colour: null};
+  return {...style, colour: rgb ? tint(rgb) : null, name, glow_colour: rgb};  // a glow takes the new colour along
+}
+
+function withLevel(level, size, strength, neon) {
+  const base = baseOf(style);
+  const name = lookName(style.name);
+  if (level === 'off') return {...style, name, colour: base, glow: 0, glow_colour: null, neon: 0};
+  return {...style, name, colour: base ? tint(base) : null, glow: size, strength, neon, glow_colour: base};
+}
+
+function useColour(rgb, name) {
+  style = withColour(rgb, name);
+  hoverStyle = null;
+  applyStyle();
+}
+
+// With several weapons picked, a control changes only what it changes (a colour, the glow, the size, ...):
+// every weapon keeps the rest of its own style. Clicking a crosshair still gives them all the same look.
+const changedFields = () => {
+  const w = first();
+  return w ? Object.keys(style).filter(k => JSON.stringify(style[k]) !== JSON.stringify(w.style[k])) : Object.keys(style);
+};
+
+function applyStyle() {
+  hoverStyle = null;
+  if (sel.length > 1) {
+    const fields = changedFields();
+    return fields.length ? post('/api/apply', {rows: sel, style, fields}) : undefined;
+  }
+  return post('/api/apply', {rows: sel, style});
+}
+
+const STEPS = {outline: [[0, 'None'], [1, 'Thin'], [2, 'Thick']],
+               line: [[-1, 'Thinner', '−1'], [0, 'Normal', '0'], [1, 'Thicker', '+1'], [2, '+2 px', '+2'], [3, '+3 px', '+3'], [4, '+4 px', '+4']]};
+
+function setupSliders() {
+  const el = $('#scale');
+  el.oninput = () => {
+    dragging = true;
+    style = {...style, scale: +el.value};
+    showScale();
+    $('#limit').classList.toggle('show', +el.max < 300 && +el.value >= +el.max);
+    hoverStyle = style;
+    renderPreview();
+  };
+  el.onchange = () => {
+    dragging = false;
+    applyStyle();
+  };
+  const endDrag = () => setTimeout(() => {  // after "change" (if any): a drag back to the start value fires none
+    if (!dragging) return;
+    dragging = false;
+    style = {...style, scale: first() ? first().style.scale : style.scale};
+    hoverStyle = null;
+    renderColours();
+    renderPreview();
+  }, 0);
+  for (const ev of ['pointerup', 'lostpointercapture', 'blur', 'keyup']) el.addEventListener(ev, endDrag);
+  for (const [id, steps] of Object.entries(STEPS)) {
+    for (const [value, text, short] of steps) {
+      const b = document.createElement('button');
+      b.textContent = text;
+      if (short) { b.dataset.short = short; b.dataset.long = text; b.title = text; }
+      b.dataset.v = value;
+      b.onclick = () => { style = {...style, [id]: value}; applyStyle(); };
+      b.onmouseenter = () => { hoverStyle = {...style, [id]: value}; renderPreview(); };
+      b.onmouseleave = () => { hoverStyle = null; renderPreview(); };
+      $('#' + id).append(b);
+    }
+  }
+  $('#reset').onclick = () => {
+    style = {...style, outline: 0, scale: 100, line: 0};
+    applyStyle();
+  };
+}
+
+function renderState() {
+  showMsg(S.message, S.saved ? (S.message.startsWith('Undone') ? 'saved undone' : 'saved') : '');
+  $('#undo').disabled = !S.canUndo;
+  $('#undo').title = S.undo ? `${S.undo.text} (Ctrl+Z)` : 'Ctrl+Z';
+  $('#picture').classList.toggle('on', !!S.ownBackground);
+  const idle = !S.saved && !S.canUndo && !/^(Couldn|Can't|That|Nothing|Pick)/.test(S.message || '');
+  $('#state').classList.toggle('idle', idle);
+  $('#nopic').classList.toggle('show', !!S.ownBackground);
+  $('#view').title = S.ownBackground || S.noShots ? '' : 'Click for other backgrounds';
+}
+
+let lastMsg = '';
+function showMsg(text, cls) {
+  const m = $('#msg');
+  const fresh = text !== lastMsg;
+  lastMsg = text;
+  if (fresh && (cls || '').includes('saved')) {
+    setTimeout(() => m.classList.add('fresh'), 0);
+    const st = $('#state');
+    st.classList.add('flash');
+    setTimeout(() => st.classList.remove('flash'), 120);
+  }
+  text = (text || '').replace(/^✓\s*/, '');
+  m.className = cls || '';
+  m.title = text;
+  m.textContent = '';
+  const at = text.indexOf('Reload in the game');
+  const head = document.createElement('span');
+  head.className = 'first';
+  head.textContent = (at < 0 ? text : text.slice(0, at)).trim().replace(/[.:]$/, '');
+  if (head.textContent) m.append(head);
+  if (at < 0) return;
+  // second line: "Reload in game  [F11] [↑] [Enter] [F11]" (the first time: "type reload crosshairs" instead of ↑)
+  const keys = document.createElement('span');
+  keys.className = 'keys';
+  const label = document.createElement('span');
+  label.className = 'how';
+  label.textContent = 'Reload:';
+  label.title = 'Load the change in the game';
+  keys.append(label);
+  text.slice(text.indexOf('F11', at)).split(' · ').forEach(step => {
+    const typed = step.startsWith('type ');
+    const k = document.createElement(typed ? 'span' : 'kbd');
+    if (typed) { k.append('type '); const c = document.createElement('kbd'); c.textContent = step.slice(5); k.append(c); } else k.textContent = step;
+    keys.append(k);
+  });
+  m.append(keys);
+}
+
+$('#undo').onclick = () => { hoverUndo = false; post('/api/undo'); };
+$('#random').onclick = () => {  // a random crosshair from this tab, a random colour (sometimes the original) and glow (half the time)
+  if (!sel.length) return showMsg('Pick a weapon on the left first.', 'bad');
+  const pick = list => list[Math.floor(Math.random() * list.length)];
+  const tiles = [...document.querySelectorAll('#grid .t:not(.on)')];
+  if (!tiles.length) return;
+  const t = pick(tiles);
+  const colours = S.colours.filter(c => c[1]);
+  const [name, rgb] = Math.random() < 0.15 ? ['original', null] : pick(colours);
+  style = withColour(rgb, name);
+  const level = Math.random() < 0.4 ? ['off', 0, 60, 0] : pick(S.glowLevels.filter(l => l[0] !== 'soft'));
+  style = withLevel(...level);
+  $('#random').classList.remove('roll');
+  void $('#random').offsetWidth;
+  $('#random').classList.add('roll');
+  t.scrollIntoView({block: 'nearest'});
+  applyTile(t);
+};
+$('#undo').onmouseenter = () => { hoverUndo = true; renderPreview(); };
+$('#undo').onmouseleave = () => { hoverUndo = false; renderPreview(); };
+$('#view').onclick = () => post('/api/shot', {step: 1});
+$('#picture').onclick = () => $('#picfile').click();
+$('#picfile').onchange = () => {
+  const file = $('#picfile').files[0];
+  $('#picfile').value = '';
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => post('/api/background', {data: reader.result});
+  reader.readAsDataURL(file);
+};
+$('#nopic').onclick = () => post('/api/background', {data: null});
+$('#view').oncontextmenu = e => { e.preventDefault(); post('/api/shot', {step: -1}); };
+
+document.addEventListener('keydown', e => {
+  const textField = e.target.tagName === 'INPUT' && !['range', 'checkbox', 'color'].includes(e.target.type);
+  if (e.ctrlKey && e.key.toLowerCase() === 'z' && !textField && !dragging) {  // sliders keep focus
+    e.preventDefault();
+    post('/api/undo');
+    return;
+  }
+  const typing = e.target.tagName === 'INPUT' && e.target.id !== 'search';
+  if (typing || e.ctrlKey || e.altKey || $('#settings').open) return;
+  const tiles = [...document.querySelectorAll('#grid .t')];
+  if (!tiles.length) return;
+  const cols = getComputedStyle($('#grid')).gridTemplateColumns.split(' ').length;
+  const step = {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols}[e.key];
+  const at = tiles.findIndex(t => t.classList.contains('kb'));
+  if (step) {
+    if (e.target.id === 'search' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;  // moving the text cursor
+    e.preventDefault();
+    const from = at >= 0 ? at : Math.max(0, tiles.findIndex(t => t.classList.contains('on')));
+    const next = tiles[at < 0 ? from : Math.min(tiles.length - 1, Math.max(0, from + step))];
+    for (const t of tiles) t.classList.toggle('kb', t === next);
+    next.scrollIntoView({block: 'nearest'});
+    hover = next.dataset.n;
+    renderPreview();
+  } else if (e.key === 'Enter' && document.activeElement && document.activeElement.classList.contains('t')) {
+    e.preventDefault();
+    applyTile(document.activeElement);  // a tile reached with Tab
+  } else if (e.key === 'Enter' && at >= 0 && [document.body, $('#grid'), $('#search')].includes(document.activeElement)) {
+    e.preventDefault();
+    applyTile(tiles[at]);
+  } else if (e.key === 'Escape' && at >= 0) {
+    tiles[at].classList.remove('kb');
+    hover = null;
+    renderPreview();
+  }
+});
+document.addEventListener('focusin', e => {  // the keyboard went elsewhere: the tile picked with the arrows lets go
+  if (!$('#grid').contains(e.target) && e.target !== $('#search')) for (const t of document.querySelectorAll('.t.kb')) t.classList.remove('kb');
+});
+$('#grid').addEventListener('mousemove', () => {
+  for (const t of document.querySelectorAll('.t.kb')) t.classList.remove('kb');  // the mouse takes over again
+});
+document.addEventListener('contextmenu', e => { if (e.target.tagName !== 'INPUT') e.preventDefault(); });
+
+/* ---- more menu ---- */
+
+const THEMES = [['night', 'Night', ['#131418', '#1b1d22', '#8b7cff']], ['ocean', 'Ocean', ['#10151c', '#161d26', '#3aa8ff']],
+                ['mint', 'Mint', ['#111614', '#18201c', '#2fd39a']], ['black', 'Black', ['#000000', '#0a0a0c', '#8b7cff']],
+                ['light', 'Light', ['#eef0f4', '#ffffff', '#6a5cf0']]];
+function applyTheme(name) {
+  if (!THEMES.some(t => t[0] === name)) name = 'night';
+  if (name === 'night') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = name;
+  document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  for (const b of document.querySelectorAll('.theme')) b.classList.toggle('on', b.dataset.theme === name);
+}
+function renderThemes() {
+  const box = $('#themes');
+  if (box.children.length) return;
+  for (const [key, label, colours] of THEMES) {
+    const b = document.createElement('button');
+    b.className = 'theme';
+    b.dataset.theme = key;
+    b.innerHTML = `<i>${colours.map(c => `<b style="background:${c}"></b>`).join('')}</i>${label}`;
+    b.onclick = () => { applyTheme(key); post('/api/theme', {theme: key}); };
+    box.append(b);
+  }
+}
+$('#closeSettings').onclick = () => $('#settings').close();
+$('#gameHeight').onchange = () => post('/api/game_height', {height: +$('#gameHeight').value || null});
+function fillHeights() {  // Auto (what was found and where), then the usual screen heights
+  const box = $('#gameHeight');
+  box.textContent = '';
+  const opt = (value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; box.append(o); };
+  opt('', `Auto: ${S.detectedHeight}p (from ${S.heightSource})`);
+  for (const [h, name] of [[720, '720p'], [900, '900p'], [1080, '1080p (Full HD)'], [1200, '1200p'], [1440, '1440p (2K)'], [1600, '1600p'], [2160, '2160p (4K)']]) opt(h, name);
+  box.value = S.heightChosen ? String(S.gameHeight) : '';
+}
+$('#changeFolder').onclick = () => { post('/api/game_folder'); $('#settings').close(); };
+$('#gear').onclick = () => { fillHeights(); $('#folderPath').textContent = S.gameFolder; $('#changeFolder').hidden = !S.folderPicked; renderThemes(); applyTheme(S.theme); $('#settings').showModal(); $('#settings').focus(); };  // no focus ring on the first theme
+
+
+/* ---- start ---- */
+
+async function load() {
+  try {
+    const r = await fetch('/api/state');
+    const j = await r.json();
+    if (!r.ok || j.error) return showMsg(j.error || 'Something went wrong.', 'bad');
+    setState(j);
+  } catch (e) {
+    showMsg('The picker is not running any more. Start it again.', 'bad');
+  }
+}
+load();
+
+// A worker's timer keeps running when the window is minimised. The backend also uses this to notice the window is gone.
+const beat = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 1500)'], {type: 'text/javascript'})));
+beat.onmessage = async () => {
+  try {
+    const r = await (await fetch('/api/rev')).json();
+    if (typeof r.rev === 'number' && (!S || r.rev !== S.rev) && !dragging && !pending) load();  // !S: first load failed, try again
+  } catch (e) {
+    showMsg('The picker is not running any more. Start it again.', 'bad');
+  }
+};
+addEventListener('pagehide', () => navigator.sendBeacon('/api/bye', new Blob(['{}'], {type: 'application/json'})));
+</script>
+</body>
+</html>

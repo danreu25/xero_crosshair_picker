@@ -1,0 +1,45 @@
+# Builds "Crosshair Picker" for Windows and attaches it to a GitHub release.
+# Start it by pushing a version tag:   git tag v1.1.0   then   git push origin v1.1.0
+# (or by hand: Actions -> Release -> Run workflow, which only builds and keeps the zip as an artifact).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write  # to create the release and upload the zip
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build the app (PyInstaller, picker packed inside)
+        run: python build_app.py --share
+
+      - name: Name the zip after the version
+        shell: pwsh
+        run: |
+          $name = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "dev" }
+          Copy-Item "$HOME\Apps\CrosshairPicker\share\Crosshair Picker.zip" "Crosshair-Picker-$name.zip"
+          "ZIP=Crosshair-Picker-$name.zip" >> $env:GITHUB_ENV
+
+      - name: Keep the zip with this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ZIP }}
+          path: ${{ env.ZIP }}
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.ZIP }}
+          generate_release_notes: true

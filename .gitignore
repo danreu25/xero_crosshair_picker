@@ -1,0 +1,13 @@
+# This folder is also the game's folder (crosshairs, screenshots, userdata, settings).
+# Only the picker's own files belong in the repository: everything is ignored, then these are let in.
+*
+!.gitignore
+!README.md
+!crosshair_picker.pyw
+!crosshair_picker.html
+!crosshair_picker.ico
+!crosshair_picker_test.py
+!build_app.py
+!.github/
+!.github/workflows/
+!.github/workflows/*.yml
