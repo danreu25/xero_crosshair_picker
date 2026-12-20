@@ -91,24 +91,13 @@ main()
 README = r"""Crosshair Picker for Xero
 =========================
 
-1. Unzip this folder into a folder of your own, e.g. Documents ("Program Files" needs admin rights).
-2. Start "Crosshair Picker.exe". If Windows warns ("Windows protected your PC"): More info -> Run anyway.
-3. The first time, pick your Xero folder: the one with the folders "xml" and "crosshairs" in it.
+1. Unzip the folder (e.g. to Documents).
+2. Start "Crosshair Picker.exe" (Windows warning: More info -> Run anyway).
+3. Pick your Xero folder once.
+4. Pick a weapon, click a crosshair.
+5. In game: F11 -> reload crosshairs -> Enter -> F11.
 
-Pick a weapon on the left, move over a crosshair to see it on a game screenshot,
-click it to use it. Your choice is saved into xml\crosshairs.xml in the Xero folder.
-
-Then reload the crosshairs in the game: press F11, type   reload crosshairs   press Enter, F11.
-(After the first time, the Up arrow brings the command back.)
-
-Your own crosshairs: put PNG files into the "crosshairs" folder, they show up right away.
-"Picture..." at the top shows the preview on a picture of your own.
-
-To go back to how it was: copy xml\crosshairs.xml.orig over xml\crosshairs.xml
-(the picker keeps your original there before its first change).
-Crosshairs you remove with the x on a tile are moved to crosshairs\_removed.
-
-Windows may warn about an unknown app the first time: "More info" -> "Run anyway".
+Undo: the Undo button, or copy xml\crosshairs.xml.orig over xml\crosshairs.xml.
 """
 
 
