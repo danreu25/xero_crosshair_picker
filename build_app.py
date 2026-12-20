@@ -91,8 +91,8 @@ main()
 README = r"""Crosshair Picker for Xero
 =========================
 
-1. Unzip this folder anywhere (not into "Program Files").
-2. Start "Crosshair Picker.exe".
+1. Unzip this folder into a folder of your own, e.g. Documents ("Program Files" needs admin rights).
+2. Start "Crosshair Picker.exe". If Windows warns ("Windows protected your PC"): More info -> Run anyway.
 3. The first time, pick your Xero folder: the one with the folders "xml" and "crosshairs" in it.
 
 Pick a weapon on the left, move over a crosshair to see it on a game screenshot,

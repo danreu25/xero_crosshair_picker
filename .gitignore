@@ -3,6 +3,7 @@
 *
 !.gitignore
 !README.md
+!LICENSE
 !crosshair_picker.pyw
 !crosshair_picker.html
 !crosshair_picker.ico

@@ -13,15 +13,23 @@ screenshots at the real size, and save it straight into the game, with one click
 ## Install (players)
 
 1. Download **`Crosshair-Picker-<version>.zip`** from the [Releases](../../releases) page (on the right).
-2. Unzip it anywhere you like, e.g. `Documents\Crosshair Picker`. Not into `Program Files`.
+2. Unzip it anywhere you like, e.g. `Documents\Crosshair Picker`. (`Program Files` works too, but needs
+   admin rights to unzip and for every update; a folder of your own is simpler.)
 3. Start **`Crosshair Picker.exe`**.
 4. The first time, pick your **Xero folder**: the one that has the folders `xml` and `crosshairs` in it.
    That's all. The picker remembers it and finds `xml\crosshairs.xml` by itself.
    (Picked the wrong folder? ⚙ Settings → *Xero folder* → *Change…*, then start the picker again.)
 
-Windows may warn the first time because the app isn't signed: *More info* → *Run anyway*.
+Windows may warn the first time ("Windows protected your PC") because the app isn't signed:
+click *More info* → *Run anyway*.
 It needs nothing else installed (no Python). It uses the WebView2 runtime that Windows 10/11 already has,
 or an Edge window if that's missing.
+
+### Crosshair pack (optional)
+
+The release also has **`Xero-Crosshairs.zip`**: a set of ready-made crosshairs (sharp versions for
+1440p and new designs). Unzip it into your Xero folder; the pictures land in `crosshairs` and show up
+in the picker at once, sorted into Dots, Crosses, Circles and Other. Files with the same name are replaced.
 
 ## Use
 
@@ -71,8 +79,14 @@ GitHub Actions (`.github/workflows/release.yml`) then builds the app on Windows 
 The repository holds the picker's files only; `.gitignore` lets nothing else in (this folder is also
 the game's folder, with screenshots and settings that stay private).
 
+## License
+
+MIT, see [LICENSE](LICENSE). Xero and its game files belong to their makers; this is a fan-made tool.
+
 ---
 
-**Kurz auf Deutsch:** Zip von *Releases* herunterladen, entpacken (nicht nach „Programme“),
-`Crosshair Picker.exe` starten, beim ersten Start den Xero-Ordner wählen. Nach einer Änderung im Spiel
-neu laden: F11 · `reload crosshairs` · Enter · F11 (später reicht ↑ statt dem Tippen).
+**Kurz auf Deutsch:** Zip von *Releases* herunterladen, in einen eigenen Ordner entpacken (z. B. Dokumente),
+`Crosshair Picker.exe` starten (Windows-Warnung: *Weitere Informationen* → *Trotzdem ausführen*),
+beim ersten Start den Xero-Ordner wählen. Nach einer Änderung im Spiel neu laden:
+F11 · `reload crosshairs` · Enter · F11 (später reicht ↑ statt dem Tippen).
+Optional: `Xero-Crosshairs.zip` in den Xero-Ordner entpacken, dann gibt es mehr Crosshairs zur Auswahl.
