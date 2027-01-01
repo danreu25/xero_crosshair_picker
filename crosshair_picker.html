@@ -243,16 +243,19 @@
   .theme i { display: flex; width: 60px; height: 26px; border-radius: 6px; overflow: hidden; box-shadow: 0 0 0 1px var(--line); }
   .theme i b { flex: 1; }
   /* small windows: tighter, nothing scrolls but the grid */
-  @media (max-width: 1100px) { .tab .long { display: none; } .tab[data-tab="★"] { width: 32px; padding: 0; } }
-  @media (max-width: 1180px) {
+  @media (max-width: 1560px) {
+    .tab .long { display: none; }
+    .tab[data-tab="★"] { width: 32px; padding: 0; }
+    .tab[data-tab="★"] svg { margin-right: 0; }
     .tab { padding: 0 9px; }
-    #bar { gap: 6px; }
-    #search { flex: 0 0 32px; width: 32px; min-width: 32px; height: 32px; padding: 0 0 0 30px; margin-left: 2px; cursor: pointer; background-color: transparent; border-color: var(--line); background-position: 8px center; }
-    #search:focus, #search:not(:placeholder-shown) { width: auto; }
-    #search:hover, #search:focus { background-color: var(--field); }
-    #search::placeholder { color: transparent; }
-    #search:focus, #search:not(:placeholder-shown) { flex-basis: 140px; padding-right: 12px; cursor: text; }
+    #search { flex-basis: 150px; min-width: 100px; }
   }
+  @media (max-width: 1240px) {  /* the tabs get a row of their own: none of them may be cut off */
+    #bar { flex-wrap: wrap; height: auto; gap: 8px; padding-top: 12px; padding-bottom: 10px; }
+    #tabs { flex: 1 0 100%; gap: 0; }
+    #search { margin-left: 0; flex: 1 1 140px; }
+  }
+  @media (max-width: 1100px) { .tab { padding: 0 6px; } .tab[data-tab="★"] { width: 28px; } }
   @media (max-height: 780px) {
     #view { min-height: 36cqw; }
     #fx { gap: 2px; margin-top: 8px; }
@@ -282,7 +285,7 @@
   #random svg { width: 16px; height: 16px; }
   #random.roll svg { animation: roll .45s ease-out; }
   @keyframes roll { 0% { transform: rotate(0); } 100% { transform: rotate(360deg); } }
-  @media (max-width: 1180px) { #random span { display: none; } }
+  @media (max-width: 1560px) { #random span { display: none; } }
   /* look-alike families: one tile, "+2" opens the others (other fields of view) */
   .fam { position: absolute; right: 4px; bottom: 4px; min-width: 22px; height: 18px; padding: 0 5px; border-radius: 9px;
          background: var(--track); color: var(--text); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; cursor: pointer; }
@@ -388,7 +391,8 @@
 const $ = s => document.querySelector(s);
 const enc = encodeURIComponent;
 const PLAIN = {colour: null, name: 'original', glow: 0, strength: 60, outline: 0, glow_colour: null, scale: 100, line: 0, neon: 0};
-const TABS = ['Dots', 'Crosses', 'Circles', 'Other', '★'];
+const TABS = ['Dots', 'Lines', 'Crosses', 'T / X', 'Circles', 'Patterns', 'Shapes', '★'];
+const TAB_HINT = {Lines: 'Slits and straight lines', Patterns: 'Several dots, e.g. the spread of a weapon', Shapes: 'Chevrons, triangles, brackets and everything else'};
 const FAV = '★';
 const STAR = '<svg viewBox="0 0 16 16" fill="currentColor"><path d="m8 1.6 1.9 4 4.4.5-3.3 3 .9 4.3L8 11.2l-3.9 2.2.9-4.3-3.3-3 4.4-.5z"/></svg>';
 const wide = matchMedia('(min-width: 1800px)');
@@ -698,6 +702,7 @@ function renderTabs() {
       b.textContent = t;
       if (t === FAV) { b.innerHTML = STAR; const long = document.createElement('span'); long.className = 'long'; long.textContent = 'Favourites'; b.append(long); b.title = 'Favourites'; }
       b.dataset.tab = t;
+      if (TAB_HINT[t]) b.title = TAB_HINT[t];
       b.onclick = () => {
         tab = t;
         query = $('#search').value = '';

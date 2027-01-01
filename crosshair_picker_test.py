@@ -32,7 +32,7 @@ results = []
 
 
 def check(name, ok, detail=""):
-    results.append(ok)
+    results.append(bool(ok))  # an empty list is a failure too
     print(f"  {'OK    ' if ok else 'FEHLER'} {name}" + (f"  ({detail})" if detail else ""), flush=True)
 
 
@@ -60,18 +60,46 @@ def copy_files():
     if (HERE / "crosshair_picker.json").exists():
         shutil.copy(HERE / "crosshair_picker.json", tmp / "crosshair_picker.json")
     shutil.copytree(HERE / "crosshairs", tmp / "crosshairs", ignore=shutil.ignore_patterns("_duplicates"))
+    draw_own(tmp / "crosshairs")
     return tmp
+
+
+def draw_own(folder):
+    """Crosshairs the checks rely on, so that sorting out your collection never breaks a check."""
+    from PIL import Image, ImageDraw
+    white, rim = (255, 255, 255, 255), (0, 0, 0, 215)
+
+    def save(name, boxes):  # boxes: (left, top, right, bottom) in a 120 px square, with a 1 px dark rim
+        im = Image.new("RGBA", (120, 120), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        for x0, y0, x1, y1 in boxes:
+            d.rectangle((x0 - 1, y0 - 1, x1, y1), fill=rim)
+        for x0, y0, x1, y1 in boxes:
+            d.rectangle((x0, y0, x1 - 1, y1 - 1), fill=white)
+        im.save(folder / name)
+
+    save("test_gap_cross.png", [(59, 52, 61, 57), (59, 63, 61, 68), (52, 59, 57, 61), (63, 59, 68, 61)])
+    save("test_corners.png", [b for x in (40, 70) for b in ((x, 38, x + 10, 40), (x, 80, x + 10, 82))] + [(59, 59, 61, 61)])
+    save("test_t.png", [(50, 59, 57, 61), (63, 59, 70, 61), (59, 63, 61, 74), (59, 59, 61, 61)])
+    for fov, far in ((60, 30), (75, 24), (90, 18)):  # one design for three fields of view
+        save(f"test_w_{fov}fov.png", [(59, 59, 61, 61), (56 - far, 58, 60 - far, 62), (60 + far, 58, 64 + far, 62)])
 
 
 # ---------------------------------------------------------------- 1. writing files
 
-def test_writing(cp):
+def test_writing(cp, picker, which):
+    with picker.lock:  # as the picker itself does: its own threads save settings too
+        write_cases(cp, which)
+
+
+def write_cases(cp, which):
     print("1. Schreiben (das Spiel liest bei F11 mit)")
     full = cp.read_xml()
     other = full.replace('path="', 'path="x', 1)
-    for label, write, read_ok in (
+    cases = (
             ("XML: ein gleichzeitiger Leser sieht nie eine halbe Datei", cp.write_xml, lambda t: t in (full, other)),
-            ("Einstellungen: dito", lambda t: cp.write_atomic(cp.SETTINGS, t), lambda t: t in (full, other))):
+            ("Einstellungen: dito", lambda t: cp.write_atomic(cp.SETTINGS, t), lambda t: t in (full, other)))
+    for label, write, read_ok in [cases[i] for i in which]:
         stop, bad, reads = [False], [0], [0]
         target = cp.XML if write is cp.write_xml else cp.SETTINGS
         original = target.read_text(encoding="utf-8")
@@ -96,6 +124,8 @@ def test_writing(cp):
         check(label, bad[0] == 0 and reads[0] > 0, f"{reads[0]} Lesungen, {bad[0]} kaputt")
         cp.write_atomic(target, original)
 
+    if 0 not in which:
+        return
     # the game holds the file open for a moment while it reads it
     holder = open(cp.XML, encoding="utf-8")
     threading.Timer(0.3, holder.close).start()
@@ -148,7 +178,7 @@ def test_rendering(cp, picker):
     check("Name nennt den Glow-Ton", "dark blue glow" in picker.display(picker.rows[revo]["path"]), picker.display(picker.rows[revo]["path"]))
 
     # Line slider: lines thicker/thinner by whole screen pixels, colour kept, still centred
-    base = cp.on_screen(cp.open_rgba(cp.IMG_DIR / "neu_revo_duenn.png"), side)
+    base = cp.on_screen(cp.open_rgba(cp.IMG_DIR / "test_corners.png"), side)
     def white_run(im, x):
         a = np.asarray(im).astype(int)
         col = a[:, x]
@@ -165,23 +195,23 @@ def test_rendering(cp, picker):
     check("Line 0 ändert keine Dateinamen", cp.gen_name("x.png", {**cp.PLAIN}) == cp.gen_name("x.png", st0))
 
     # Line and edge stop where the shape would change: gaps stay open, parts stay apart
-    small = cp.on_screen(cp.open_rgba(cp.IMG_DIR / "neu_kreuz_klein.png"), side)
+    small = cp.on_screen(cp.open_rgba(cp.IMG_DIR / "test_gap_cross.png"), side)
     check("Line endet bei kleinen Kreuzen, bevor die Lücke zugeht", cp.line_range(small, 100) == (-1, 1)
           and cp.line_range(small, 65) == (0, 0), f"{cp.line_range(small, 100)} / 65%: {cp.line_range(small, 65)}")
     check("große Formen behalten den ganzen Line-Bereich",
           cp.line_range(cp.on_screen(cp.open_rgba(cp.IMG_DIR / "circle1.dds"), side), 100) == (-1, cp.LINE_MAX))
-    fitted = picker.fit_style("neu_kreuz_klein.png", {**cp.PLAIN, "line": 4, "outline": 3, "scale": 100})
+    fitted = picker.fit_style("test_gap_cross.png", {**cp.PLAIN, "line": 4, "outline": 3, "scale": 100})
     check("zu dicke Line/Edge werden auf die Grenze gesetzt", fitted["line"] == 1 and fitted["outline"] == cp.OUTLINE_MAX, f"{fitted}")
 
     # a base redrawn after its colour file was made: using that colour again makes the file anew
     from PIL import Image
     st = {**cp.PLAIN, "colour": [255, 255, 255], "name": "white"}
-    made = picker.realise("neu_punkt_v.png", st)
+    made = picker.realise("test_t.png", st)
     old_bytes = (cp.IMG_DIR / made).read_bytes()
     time.sleep(0.05)
-    im = cp.open_rgba(cp.IMG_DIR / "neu_punkt_v.png")
-    im.transpose(Image.FLIP_TOP_BOTTOM).save(cp.IMG_DIR / "neu_punkt_v.png")
-    again = picker.realise("neu_punkt_v.png", st)
+    im = cp.open_rgba(cp.IMG_DIR / "test_t.png")
+    im.transpose(Image.FLIP_TOP_BOTTOM).save(cp.IMG_DIR / "test_t.png")
+    again = picker.realise("test_t.png", st)
     check("neu gezeichnetes Grundbild: Farbvariante wird neu erzeugt", again == made and (cp.IMG_DIR / made).read_bytes() != old_bytes)
 
     for base in ("SmashWhite_60fov.png", "crosshair_wo_middleV2_rahmen.png"):
@@ -243,6 +273,20 @@ def pixel_error(cp, shot, name):
 
 def test_against_game(cp):
     print("3. Vorschau gegen deine Screenshots (Crosshair in der Bildmitte eingebrannt)")
+    import numpy as np
+    from PIL import Image, ImageDraw
+    off = []
+    for size in (72, 90, 120, 144, 180, 240, 272):  # a diamond in the exact middle has to stay there
+        im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        c, r = (size - 1) / 2, size // 4 - 0.5
+        ImageDraw.Draw(im).polygon([(c, c - r), (c + r, c), (c, c + r), (c - r, c)], fill=(255, 255, 255, 255))
+        im = Image.fromarray(np.maximum(np.asarray(im), np.asarray(im)[::-1, ::-1]), "RGBA")
+        for way, side in ((cp.on_screen, 90), (cp.on_screen, 120), (cp.on_screen, 180), (cp.enlarge, 360)):
+            a = np.asarray(way(im, side).getchannel("A"), dtype=np.float64)
+            x, y = (a.sum(0) @ np.arange(side) / a.sum() - (side - 1) / 2), (a.sum(1) @ np.arange(side) / a.sum() - (side - 1) / 2)
+            if max(abs(x), abs(y)) > 0.03:
+                off.append(f"{way.__name__} {size}->{side}: {x:+.2f}/{y:+.2f}")
+    check("die Mitte bleibt in jeder Größe genau die Mitte", not off, "; ".join(off[:4]))
     for shot, name, limit in KNOWN:
         if not (HERE / "screenshots" / shot).exists() or not (HERE / "crosshairs" / name).exists():
             print(f"  --     {shot}: nicht mehr da, übersprungen")
@@ -406,7 +450,10 @@ def test_page(cp, picker, tmp):
         w0 = picker.rows[dt.js("sel[0]")]["path"]
         from PIL import Image as _I
         import numpy as _np
-        a = _np.asarray(cp.on_screen(cp.open_rgba(cp.IMG_DIR / w0), picker.side).getchannel("A"))
+        gen = picker.settings["generated"].get(w0)  # measured without its glow, as the picker does it
+        plain = cp.on_screen(cp.open_rgba(cp.IMG_DIR / (gen["base"] if gen else w0)), picker.side)
+        look = {k: gen.get(k, v) for k, v in cp.PLAIN.items()} if gen else cp.PLAIN
+        a = _np.asarray(cp.render_style(plain, {**look, "glow": 0, "neon": 0}).getchannel("A"))
         xs = _np.nonzero((a >= 128).any(axis=0))[0]
         truth = int(xs.max() - xs.min() + 1) if len(xs) else 0
         shown = dt.js("$('#caption').title")
@@ -637,7 +684,7 @@ LAYOUT_JS = r"""
   return {
     gaps, tabs_left: Math.round(document.querySelector('#tabs').getBoundingClientRect().left), tile_left: Math.round(row[0].left),
     search_right: Math.round(document.querySelector('#search').getBoundingClientRect().right), tile_right: Math.round(row[row.length - 1].right),
-    tab_rows: tabTops.size, scrolling, cut, sliders_visible: s.height > 0 && s.bottom <= innerHeight, grab,
+    tab_rows: tabTops.size, tabs_hidden: document.querySelector('#tabs').scrollWidth - document.querySelector('#tabs').clientWidth, scrolling, cut, sliders_visible: s.height > 0 && s.bottom <= innerHeight, grab,
     off_centre: offs.length && offs.every(o => o !== null) ? Math.max(...offs) : null, cells: offs.length,
     geometry: Object.fromEntries(['#weapons', '#pick', '#look', '#bar', '#view', '#dots', '#power', '#fx', '#state'].map(k => [k, box(k)])),
   };
@@ -665,6 +712,7 @@ def test_layout(dt, base):
         check(f"{name}: Tabs und erste Kachel links bündig", m["tabs_left"] == m["tile_left"], f"{m['tabs_left']} / {m['tile_left']}")
         check(f"{name}: Suche in der Kopfzeile, nicht über die Kacheln hinaus", m["search_right"] <= m["tile_right"] + 1, f"{m['search_right']} / {m['tile_right']}")
         check(f"{name}: Tab-Leiste in einer Zeile", m["tab_rows"] == 1, f"{m['tab_rows']} Zeilen")
+        check(f"{name}: alle Reiter ganz zu sehen", m["tabs_hidden"] <= 0, f"{m['tabs_hidden']} px abgeschnitten")
         check(f"{name}: keine Spalte scrollt (außer dem Raster)", not m["scrolling"], ", ".join(m["scrolling"]))
         check(f"{name}: kein Text abgeschnitten", not m["cut"], ", ".join(m["cut"]))
         check(f"{name}: Farbe und Glow ohne Klick sichtbar", m["sliders_visible"])
@@ -693,6 +741,29 @@ def test_start(cp, picker, tmp):
     took = time.perf_counter() - t
     same = [(x["name"], x["shape"], x["kind"]) for x in again.tiles] == [(x["name"], x["shape"], x["kind"]) for x in picker.tiles]
     check("zweiter Start liest die Bilder aus dem Zwischenspeicher (gleiche Kacheln)", same and took < 0.3, f"{took:.2f}s")
+    # every crosshair finds its tab by its shape, on any canvas, with a dark rim or without
+    from PIL import Image, ImageDraw
+    forms = {
+        "Dots": lambda d: d.ellipse((56, 56, 63, 63), fill="white"),
+        "Lines": lambda d: d.rectangle((59, 54, 60, 65), fill="white"),
+        "Crosses": lambda d: [d.rectangle(b, fill="white") for b in ((59, 48, 60, 55), (59, 64, 60, 71), (48, 59, 55, 60), (64, 59, 71, 60))],
+        "T / X": lambda d: [d.rectangle(b, fill="white") for b in ((59, 64, 60, 71), (48, 59, 55, 60), (64, 59, 71, 60))],
+        "Circles": lambda d: d.ellipse((44, 44, 75, 75), outline="white", width=2),
+        "Patterns": lambda d: [d.ellipse((x, y, x + 5, y + 5), fill="white") for x, y in ((57, 45), (45, 65), (69, 65))],
+        "Shapes": lambda d: d.line((50, 68, 59.5, 58, 69, 68), fill="white", width=3),
+    }
+    wrong = []
+    for kind, draw in forms.items():
+        for zoom in (1, 2):
+            for rim in (0, 1):
+                im = Image.new("RGBA", (120, 120), (0, 0, 0, 0))
+                draw(ImageDraw.Draw(im))
+                im = cp.make_variant(im.resize((120 * zoom, 120 * zoom), Image.NEAREST), None, outline=rim)
+                if (got := cp.analyse(im)["kind"]) != kind:
+                    wrong.append(f"{kind} x{zoom} Rand {rim}: {got}")
+    check("jede Form landet in ihrem Reiter", not wrong and list(forms) == cp.TABS, "; ".join(wrong))
+    sizes = {k: sum(t["kind"] == k and t.get("lead", True) and not t["extra"] for t in picker.tiles) for k in cp.TABS}
+    check("kein Reiter ist überladen", sum(sizes.values()) < 60 or max(sizes.values()) <= sum(sizes.values()) * 0.4, str(sizes))
     name = picker.tiles[0]["name"]
     os.utime(cp.IMG_DIR / name, None)
     again.refresh()
@@ -838,7 +909,7 @@ def test_review(cp, picker, tmp):
     # look-alike families: one tile per design, the other fields of view behind it
     fams = [t for t in picker.tiles if t.get("family")]
     leads = [t for t in fams if t["lead"]]
-    check("Gleiche Crosshairs für andere FOV sind zusammengefasst", leads and all("75fov" in t["name"] or t["lead"] for t in leads),
+    check("Gleiche Crosshairs für andere FOV sind zusammengefasst", any(t["name"] == "test_w_75fov.png" for t in leads) and all("75fov" in t["name"] or t["lead"] for t in leads),
           f"{len(leads)} Familien, {len(fams) - len(leads)} Kacheln dahinter")
 
     # a typo in the settings file: put aside, never overwritten, the page says so
@@ -900,15 +971,13 @@ def main():
     try:
         cp = load_picker(tmp)
         picker = cp.Picker()
-        test_writing(cp)
-        test_start(cp, picker, tmp)
-        test_rendering(cp, picker)
-        test_against_game(cp)
-        test_page(cp, picker, tmp)
-        test_undo(cp, picker)
-        test_share(cp, picker, tmp)
-        test_review(cp, picker, tmp)
-        test_cleanup(cp, picker)
+        # A part's name as argument runs only that part: every run has its own copy, so they can run at once
+        parts = {"writing_xml": lambda: test_writing(cp, picker, [0]), "writing_settings": lambda: test_writing(cp, picker, [1]), "start": lambda: test_start(cp, picker, tmp),
+                 "rendering": lambda: test_rendering(cp, picker), "game": lambda: test_against_game(cp),
+                 "page": lambda: test_page(cp, picker, tmp),
+                 "review": lambda: (test_undo(cp, picker), test_share(cp, picker, tmp), test_review(cp, picker, tmp), test_cleanup(cp, picker))}
+        for name in sys.argv[1:] or parts:
+            parts[name]()
     finally:
         time.sleep(0.5)
         shutil.rmtree(tmp, ignore_errors=True)

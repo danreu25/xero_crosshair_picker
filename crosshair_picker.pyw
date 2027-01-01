@@ -137,11 +137,12 @@ SCREEN_SHARE = 12
 # The game shrinks with mipmaps (trilinear filtering): measured on screenshots, plain bilinear
 # stretching was 3-7x further off at 1080p. Generated files are therefore rendered at the size of
 # the game's square, so the game draws them 1:1 and the preview is exactly what the game shows.
-RENDER = 3  # part of generated file names; bump when the rendering changes
+RENDER = 3  # part of generated file names; bump when the same settings should give another file
+DRAWN = 2  # inside generated files; bump when they should be drawn again under the same name
 EFFECT_CANVAS = 180  # glow numbers mean pixels on an image of this size (outline: pixels on screen)
 # Colour hotkeys step through these.
 COLOUR_CYCLE = [(name, {"colour": list(rgb) if rgb else None, "glow_colour": None}) for name, rgb in COLOURS] + LOOKS
-TABS = ["Dots", "Crosses", "Circles", "Other"]
+TABS = ["Dots", "Lines", "Crosses", "T / X", "Circles", "Patterns", "Shapes"]  # by shape, see kind_of
 THEMES = ["night", "ocean", "mint", "black", "light"]
 FAV_TAB = "★"
 
@@ -197,12 +198,14 @@ NOT_WRITABLE = ("Can't write to the Xero folder (no permission). Move the game o
                 "or check that crosshairs.xml is not read-only.")
 
 
-def drawn_for(path, side):
-    """True if a generated file was drawn for the game's square of this size (it has exactly that size)."""
+def drawn_for(path, base, side):
+    """True if a generated file is up to date: drawn for the game's square of this size, after the last
+    change to its base image, and by this version of the drawing code."""
     try:
         with Image.open(path) as im:
-            return im.size == (side, side)
-    except OSError:
+            drawn = json.loads(im.text.get(STYLE_KEY, "{}")).get("drawn") if hasattr(im, "text") else None
+            return im.size == (side, side) and drawn == DRAWN and path.stat().st_mtime_ns >= base.stat().st_mtime_ns
+    except (OSError, ValueError, AttributeError):
         return False
 
 
@@ -222,20 +225,24 @@ def read_xml():
         return f.read()
 
 
+WRITING = threading.Lock()  # two writers at once would take each other's .tmp file away
+
+
 def write_atomic(path, text):
     """Readers (the game at F11, OneDrive) see the old or the new file, never a half-written one."""
-    part = path.with_name(path.name + ".tmp")
-    with open(part, "w", encoding="utf-8", newline="") as f:
-        f.write(text)
-        f.flush()
-        os.fsync(f.fileno())
-    for _ in range(40):
-        try:
-            os.replace(part, path)
-            return
-        except PermissionError:  # someone has the file open for a moment
-            time.sleep(0.05)
-    os.replace(part, path)
+    with WRITING:
+        part = path.with_name(path.name + ".tmp")
+        with open(part, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        for _ in range(40):
+            try:
+                os.replace(part, path)
+                return
+            except PermissionError:  # someone has the file open for a moment
+                time.sleep(0.05)
+        os.replace(part, path)
 
 
 def write_xml(text):
@@ -275,7 +282,7 @@ STYLE_KEY = "crosshair-picker-style"  # generated files carry their recipe, so a
 def save_generated(im, target, base, style):
     from PIL.PngImagePlugin import PngInfo
     info = PngInfo()
-    info.add_text(STYLE_KEY, json.dumps({"base": base, **style}))
+    info.add_text(STYLE_KEY, json.dumps({"base": base, **style, "drawn": DRAWN}))
     im.save(target, pnginfo=info)
 
 
@@ -284,7 +291,10 @@ def recipe_of(path):
     try:
         with Image.open(path) as im:
             data = json.loads(im.text.get(STYLE_KEY, "null")) if hasattr(im, "text") else None
-        return data if isinstance(data, dict) and data.get("base") else None
+        if not isinstance(data, dict) or not data.get("base"):
+            return None
+        data.pop("drawn", None)  # about the file, not the look
+        return data
     except (OSError, ValueError):
         return None
 
@@ -337,25 +347,114 @@ def png_bytes(im):
     return buf.getvalue()
 
 
-def count_blobs(mask):
-    """Number of separate connected parts in a boolean array."""
+def components(mask):
+    """The separate connected parts of a boolean array, each as (ys, xs)."""
     mask = mask.copy()
-    count = 0
+    parts = []
     height, width = mask.shape
     for y, x in zip(*np.nonzero(mask)):
         if not mask[y, x]:
             continue
-        count += 1
-        stack = [(y, x)]
+        stack, part = [(y, x)], []
         mask[y, x] = False
         while stack:
             cy, cx = stack.pop()
+            part.append((cy, cx))
             for ny in range(max(0, cy - 1), min(height, cy + 2)):
                 for nx in range(max(0, cx - 1), min(width, cx + 2)):
                     if mask[ny, nx]:
                         mask[ny, nx] = False
                         stack.append((ny, nx))
-    return count
+        parts.append(tuple(np.array(part).T))
+    return parts
+
+
+def lit_at(lit, ys, xs, spots):
+    """Whether each spot of a part's box (0..1 down, 0..1 across) is lit."""
+    return [bool(lit[ys.min() + round(np.ptp(ys) * fy), xs.min() + round(np.ptp(xs) * fx)]) for fy, fx in spots]
+
+
+SIDES = ((0, .5), (1, .5), (.5, 0), (.5, 1))  # the middle of each side of the box
+INNER = ((.3, .3), (.3, .7), (.7, .3), (.7, .7))  # between the middle and the corners
+CORNERS = ((.1, .1), (.1, .9), (.9, .1), (.9, .9))
+
+
+def kind_of(arr, solid):
+    """The tab a crosshair belongs to, from its bright parts alone (dark rims and glow don't count).
+
+    Sizes are in pixels of the game's square at 1440p (120), whatever the size of the picture.
+    """
+    alpha = arr[..., 3]
+    bright = arr[..., :3].max(axis=2) >= 64
+    lit = solid & bright if (solid & bright).sum() >= solid.sum() * 0.15 else solid
+    if lit.sum() > 20000:
+        return "Shapes"
+    # Faint parts of their own (pellets, a thin ring) count too; faint light around a solid part is glow
+    for ys, xs in components((alpha >= 32) & ~solid) if ((alpha >= 32) & ~solid).sum() <= 20000 else []:
+        own = np.zeros_like(solid)
+        own[ys, xs] = True
+        near = np.zeros_like(solid)
+        near[1:], near[:-1] = own[:-1], near[:-1] | own[1:]
+        near[:, 1:], near[:, :-1] = near[:, 1:] | own[:, :-1], near[:, :-1] | own[:, 1:]
+        if not (near & solid).any():
+            lit = lit | (own & bright & (alpha >= alpha[ys, xs].max() * 0.6))
+    unit = 120 / max(alpha.shape)
+    mid = [(n - 1) / 2 for n in alpha.shape]
+    dots, bars, others, diagonal, pts = 0, [], 0, 0, []
+    for ys, xs in components(lit):
+        if len(xs) * unit ** 2 < 0.8:
+            continue  # a speck
+        y, x = (ys - mid[0]) * unit, (xs - mid[1]) * unit
+        pts.append((y, x))
+        h, w = np.ptp(y) + unit, np.ptp(x) + unit
+        cy, cx = y.mean(), x.mean()
+        turn = 0.5 * math.atan2(2 * ((y - cy) * (x - cx)).mean(), ((x - cx) ** 2).mean() - ((y - cy) ** 2).mean())
+        along = (x - cx) * math.cos(turn) + (y - cy) * math.sin(turn)
+        across = (y - cy) * math.cos(turn) - (x - cx) * math.sin(turn)
+        long, wide = np.ptp(along) + unit, np.ptp(across) + unit
+        area = len(x) * unit ** 2
+        if long >= 1.8 * wide and wide <= 5.5 and area >= 0.6 * long * wide:
+            bars.append((turn, cy, cx))
+        elif max(h, w) <= 18 and max(h, w) <= 1.45 * min(h, w) and area >= 0.5 * h * w and all(lit_at(lit, ys, xs, SIDES + INNER)):  # not a small plus, X or corner
+            dots += 1
+        elif max(h, w) <= 1.3 * min(h, w) and not any(lit_at(lit, ys, xs, SIDES)) and all(lit_at(lit, ys, xs, CORNERS + INNER)):
+            diagonal += 1
+            others += 1
+        else:
+            others += 1
+    if not pts:
+        return "Shapes"
+    y, x = np.concatenate([p[0] for p in pts]), np.concatenate([p[1] for p in pts])
+    r = np.hypot(y, x)
+    far = r.max()
+    if dots == 1 and not bars and not others:
+        return "Dots"
+    # Lines: nothing but straight strokes in one direction (dots may go with them)
+    if bars and not others and all(abs(math.sin(t - bars[0][0])) < 0.2 for t, _, _ in bars):
+        return "Lines"
+    # Circles: seen from the middle, the outline is equally far away in (almost) every direction
+    way = (np.arctan2(y, x) * 18 / math.pi).round().astype(int) % 36
+    reach = np.array([r[way == k].max() for k in set(way.tolist())])
+    ring = float(np.median(reach))
+    hollow = len(set(way[np.abs(r - ring * 0.65) <= ring * 0.1].tolist())) <= 20 or len(pts) > 2
+    if ring >= 5 and hollow and (np.abs(reach - ring) <= 0.5 + ring * 0.03).sum() >= 26:
+        return "Circles"
+    if dots >= 2 and dots >= len(bars) and not others:
+        return "Patterns"
+    # Crosses, T and X: arms that go out from the middle
+    arm = r > far * 0.45
+    ay, ax = np.abs(y[arm]), np.abs(x[arm])
+    thick = max(1.6, far * 0.3)
+    if (np.minimum(ay, ax) <= thick).mean() >= 0.95:
+        up, down = (-y).max(), y.max()
+        left, right = (-x).max(), x.max()
+        if min(left, right) > far * 0.4 and max(up, down) > far * 0.3:
+            return "Crosses" if min(up, down) > 0.45 * max(up, down) else "T / X"
+    if diagonal == 1 and len(pts) == 1:
+        return "T / X"
+    if len(bars) == 4 and (np.abs(ay - ax) <= 1.5 * thick).mean() >= 0.95:
+        return "T / X"
+    return "Shapes"
 
 
 def trimmed_hash(mask_or_alpha):
@@ -377,7 +476,7 @@ def analyse(im):
     arr = np.asarray(im)
     alpha = arr[..., 3]
     top = int(alpha.max())
-    facts = {"shown": 0.0, "max_scale": 300, "canvas": max(alpha.shape), "ink": 0, "kind": "Other", "two_tone": False,
+    facts = {"shown": 0.0, "max_scale": 300, "canvas": max(alpha.shape), "ink": 0, "kind": "Shapes", "two_tone": False,
              "white": False, "shape": trimmed_hash(alpha), "solid": "empty"}
     if not top:
         return facts
@@ -389,32 +488,11 @@ def analyse(im):
     facts["solid"] = trimmed_hash(solid)
     ys, xs = np.nonzero(solid)
     dy, dx = ys - (alpha.shape[0] - 1) / 2, xs - (alpha.shape[1] - 1) / 2
-    r = np.hypot(dy, dx)
-    rmax = r.max()
-    box_w, box_h = int(xs.max() - xs.min()) + 1, int(ys.max() - ys.min()) + 1
-    box = max(box_w, box_h)
-    fill = len(xs) / (box_w * box_h)
     extent = int(max(np.abs(dy).max(), np.abs(dx).max())) * 2 + 1
     facts["shown"] = extent / max(alpha.shape)
     facts["max_scale"] = max(100, min(300, 5 * int(20 * min(alpha.shape) / extent)))
     facts["ink"] = int(len(xs))
-    blobs = count_blobs(solid) if len(xs) <= 20000 else 9
-
-    outer = r >= rmax * 0.72
-    octants = len(set(((np.arctan2(dy[outer], dx[outer]) + np.pi) / (np.pi / 4)).astype(int).tolist()))
-    if (box <= 13 and blobs == 1 and fill >= 0.62) or box <= 4:
-        facts["kind"] = "Dots"
-    elif box >= 16 and outer.mean() >= 0.55 and octants >= 7 and fill < 0.45:
-        facts["kind"] = "Circles"
-    else:
-        # A cross has narrow arms on both axes: the far-out pixels stay close to the centre lines
-        # and (almost) everything else lies on those lines. The arms may be thick.
-        tall, wide = np.abs(dy) > rmax * 0.5, np.abs(dx) > rmax * 0.5
-        if tall.any() and wide.any():
-            half_v, half_h = np.abs(dx[tall]).max(), np.abs(dy[wide]).max()
-            on_axes = ((np.abs(dx) <= half_v + 1) | (np.abs(dy) <= half_h + 1)).mean()
-            if max(half_v, half_h) <= rmax * 0.45 and on_axes >= 0.9 and blobs <= 6:
-                facts["kind"] = "Crosses"
+    facts["kind"] = kind_of(arr, solid)
 
     visible = arr[alpha >= 128]
     if len(visible):
@@ -434,7 +512,7 @@ def analysis_key():
     """Changes whenever the code that analyses images changes: then the cache is not used."""
     import inspect
     try:
-        code = "".join(inspect.getsource(f) for f in (analyse, count_blobs, trimmed_hash))
+        code = "".join(inspect.getsource(f) for f in (analyse, kind_of, components, lit_at, trimmed_hash))
     except (OSError, TypeError):
         return "unknown"
     return hashlib.md5(code.encode()).hexdigest()
@@ -482,7 +560,8 @@ def on_screen(im, side):
 
     def lookup(src):
         sx, sy = src.width / side, src.height / side
-        return np.asarray(src.transform((side, side), Image.AFFINE, (sx, 0, (sx - 1) / 2, 0, sy, (sy - 1) / 2),
+        # no offset: Pillow already maps pixel centres, and a screenshot confirms the centre stays the centre
+        return np.asarray(src.transform((side, side), Image.AFFINE, (sx, 0, 0, 0, sy, 0),
                                         resample=Image.BILINEAR), dtype=np.float32)
 
     lod = max(0.0, math.log2(max(level.size) / side))
@@ -493,6 +572,42 @@ def on_screen(im, side):
     if frac > 1e-6 and min(level.size) > 1:
         out = out * (1 - frac) + lookup(level.reduce(2)) * frac
     return Image.fromarray(np.clip(out + 0.5, 0, 255).astype(np.uint8), "RGBa").convert("RGBA")
+
+
+def enlarge(im, side):
+    """The image drawn larger than it is, for the tiles: smooth outlines instead of magnified pixel steps.
+
+    Blurs the steps away, then pulls every pixel back towards the darkest or brightest value around it.
+    Edges get crisp again, while soft gradients (fades, glows) stay as they are.
+    """
+    bounds = im.getchannel("A").getbbox()
+    if not bounds:
+        return Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    k = side / max(im.size)  # enlarged pixels per pixel
+    # only the part with something in it, centred, so that it stays exactly in place
+    half = max(im.width / 2 - bounds[0], bounds[2] - im.width / 2, im.height / 2 - bounds[1], bounds[3] - im.height / 2)
+    part = min(side, 2 * math.ceil((half + 2) * k) + side % 2)
+    left, top = im.width / 2 - part / k / 2, im.height / 2 - part / k / 2
+    channels, done = im.convert("RGBa").split(), {}
+    near = 2 * max(1, round(k * 0.75)) + 1
+
+    def smooth(channel):
+        key = channel.tobytes()  # white and grey pictures: three times the same
+        if key not in done:
+            big = channel.transform((part, part), Image.AFFINE, (1 / k, 0, left, 0, 1 / k, top), resample=Image.BICUBIC)
+            low = np.asarray(big.filter(ImageFilter.MinFilter(near)), dtype=np.float32)
+            high = np.asarray(big.filter(ImageFilter.MaxFilter(near)), dtype=np.float32)
+            soft = np.asarray(big.filter(ImageFilter.GaussianBlur(k * 0.55)), dtype=np.float32)
+            share = np.clip((soft - low) / np.maximum(high - low, 1), 0, 1)
+            done[key] = low + np.clip((share - 0.5) * 3 + 0.5, 0, 1) * (high - low)
+        return done[key]
+
+    alpha = smooth(channels[3])
+    out = np.dstack([np.minimum(smooth(c), alpha) for c in channels[:3]] + [alpha])
+    drawn = Image.fromarray(np.clip(out + 0.5, 0, 255).astype(np.uint8), "RGBa").convert("RGBA")
+    square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    square.paste(drawn, ((side - part) // 2, (side - part) // 2))
+    return square
 
 
 def edge_fade(size, width):
@@ -684,7 +799,7 @@ def line_range(src, scale=100, upto=None):
         if not len(xs):
             return 0, 0, 0
         box = np.pad(mask[ys.min():ys.max() + 1, xs.min():xs.max() + 1], 1)
-        return count_blobs(box), count_blobs(~box) - 1, len(xs)
+        return len(components(box)), len(components(~box)) - 1, len(xs)
 
     before = shape(lit(0))
     if not before[2]:
@@ -890,14 +1005,16 @@ class Picker:
         threading.Thread(target=self.sort_scenes, daemon=True).start()  # last: it saves the settings too
 
     def redraw_for_resolution(self):
-        """The game runs at another resolution than when the files in use were drawn: draw them again,
-        so the game shows them at the size the preview promised."""
+        """Draw the files in use (and in loadouts) again if they are out of date: the game runs at another
+        resolution now, their base image was improved, or the picker draws better than back then."""
         gen = self.settings["generated"]
-        for name in {row["path"] for row in self.rows.values()}:
+        in_use = {row["path"] for row in self.rows.values()}
+        in_use |= {name for rows in self.settings.get("loadouts", {}).values() for name in rows.values()}
+        for name in in_use:
             if name.startswith(GEN_PREFIX) and name not in gen and (recipe := recipe_of(IMG_DIR / name)):
                 gen[name] = {"render": RENDER, **recipe}
             style = gen.get(name)
-            if not style or drawn_for(IMG_DIR / name, self.side) or not (IMG_DIR / style["base"]).is_file():
+            if not style or not (IMG_DIR / style["base"]).is_file() or drawn_for(IMG_DIR / name, IMG_DIR / style["base"], self.side):
                 continue
             try:
                 full = {k: style.get(k, v) for k, v in PLAIN.items()}
@@ -992,7 +1109,7 @@ class Picker:
         for t in tiles:
             key = FAMILY.sub("", Path(t["name"]).stem.lower())
             if key != Path(t["name"]).stem.lower() and not t["extra"]:
-                families.setdefault((t["kind"], key), []).append(t)
+                families.setdefault(key, []).append(t)
         order = {id(t): i for i, t in enumerate(tiles)}
         for members in families.values():
             if len(members) < 2:
@@ -1000,6 +1117,7 @@ class Picker:
             lead = min(members, key=lambda t: ("75fov" not in t["name"].lower(), order[id(t)]))
             for t in members:
                 t["family"] = lead["name"]
+                t["kind"] = lead["kind"]  # one tab for all of them
                 t["lead"] = t is lead
                 t["fov"] = (FAMILY.search(Path(t["name"]).stem.lower()).group(1) + "°") if FAMILY.search(Path(t["name"]).stem.lower()) else ""
         place = {}
@@ -1149,9 +1267,7 @@ class Picker:
             return base
         name = gen_name(base, style)
         target = IMG_DIR / name
-        # also when the base image was changed after this file was made (e.g. a crosshair redrawn)
-        if (not target.is_file() or target.stat().st_mtime_ns < (IMG_DIR / base).stat().st_mtime_ns
-                or not drawn_for(target, self.side)):
+        if not drawn_for(target, IMG_DIR / base, self.side):
             save_generated(render_style(on_screen(open_rgba(IMG_DIR / base), self.side), style), target, base, style)
         if name not in self.settings["generated"]:
             self.settings["generated"][name] = {"base": base, "render": RENDER, **style}
@@ -1529,7 +1645,8 @@ class Picker:
     # ---------- hotkeys ----------
 
     def cycle_tiles(self, tinted):
-        tab = self.settings.get("tab") or "Crosses"
+        tab = self.settings.get("tab")
+        tab = tab if tab in TABS or tab == FAV_TAB else "Crosses"
         favs = self.settings["favourites"]
         return [t for t in self.tiles if (t["name"] in favs if tab == FAV_TAB else t["kind"] == tab)
                 and not (tinted and t["extra"])]
@@ -1603,7 +1720,9 @@ class Picker:
             if key in screens:
                 screens.move_to_end(key)
                 return screens[key]
-        im = on_screen(source(str(path), mtime), side)
+        im = source(str(path), mtime)
+        # the game's own size always as the game draws it; only tiles are larger than their picture
+        im = enlarge(im, side) if side > self.side and side >= 1.5 * max(im.size) else on_screen(im, side)
         with self.lock:
             screens[key] = im
             while len(screens) > 150:
