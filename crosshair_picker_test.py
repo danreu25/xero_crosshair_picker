@@ -1,6 +1,10 @@
 """Fixed test series for crosshair_picker.pyw.
 
-    python crosshair_picker_test.py
+    python crosshair_picker_test.py                      everything
+    python crosshair_picker_test.py start rendering      only these parts (see main); each has its own copy, so parts can run at once
+
+Without a Xero folder around it (GitHub, or CROSSHAIR_TEST_SAMPLE=1) it makes a small one up. The parts that
+run there are in .github/workflows/release.yml; "page" needs your own crosshairs.
 
 Works on copies of your files in a temporary folder; your XML, settings and crosshairs stay untouched.
 Never opens a visible window: the page is checked in an invisible (headless) Edge, and no hotkeys
@@ -28,6 +32,7 @@ from urllib.parse import urlparse
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 EDGE = Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+SAMPLE = os.environ.get("CROSSHAIR_TEST_SAMPLE") == "1" or not (HERE / "xml" / "crosshairs.xml").is_file()
 results = []
 
 
@@ -43,6 +48,8 @@ def load_picker(tmp):
     cp.XML, cp.BACKUP, cp.SETTINGS = tmp / "xml" / "crosshairs.xml", tmp / "xml" / "crosshairs.xml.bak", tmp / "crosshair_picker.json"
     cp.ORIGINAL = tmp / "xml" / "crosshairs.xml.orig"
     cp.IMG_DIR = tmp / "crosshairs"
+    if SAMPLE:
+        cp.SHOT_DIR = tmp / "screenshots"
     cp.DATA_DIR = tmp / "data"
     cp.BG_DIR, cp.GAME_FILE = tmp / "data" / "backgrounds", tmp / "data" / "game_folder.txt"
     # every path the picker writes to must be in the copy: a new one that is missing here would hit the real game folder
@@ -56,6 +63,10 @@ def copy_files():
     # XML and settings first: a running picker writes the picture before the XML, so every file the
     # copied XML names is already there when the folder is copied, even if you click in between.
     (tmp / "xml").mkdir()
+    if SAMPLE:
+        sample_game(tmp)
+        draw_own(tmp / "crosshairs")
+        return tmp
     shutil.copy(HERE / "xml" / "crosshairs.xml", tmp / "xml" / "crosshairs.xml")
     if (HERE / "crosshair_picker.json").exists():
         shutil.copy(HERE / "crosshair_picker.json", tmp / "crosshair_picker.json")
@@ -68,6 +79,30 @@ def copy_files():
     shutil.copytree(HERE / "crosshairs", tmp / "crosshairs", ignore=shutil.ignore_patterns("_duplicates"))
     draw_own(tmp / "crosshairs")
     return tmp
+
+
+def sample_game(tmp):
+    """A small Xero folder: a few weapons, the crosshairs the checks name, and two screenshots."""
+    from PIL import Image, ImageDraw
+    singles = ["2000001", "2010001", "2010002", "2010006", "2010007", "2010008", "2010015", "2010024", "2030001"]
+    (tmp / "xml" / "crosshairs.xml").write_text('<?xml version="1.0" encoding="utf-8"?>\n<crosshairs>\n'
+        + "".join(f'  <crosshair id="{cid}" path="maxz_white.png" />\n' for cid in singles)
+        + '  <crosshair id="2010004">\n    <primary path="1dot.png" />\n    <secondary path="1dot.png" />\n  </crosshair>\n</crosshairs>\n', encoding="utf-8")
+    (tmp / "crosshair_picker.json").write_text("{}", encoding="utf-8")
+    for name in ("crosshairs", "screenshots"):
+        (tmp / name).mkdir()
+    white = (255, 255, 255, 255)
+    cross = [(86, 60, 93, 79), (86, 100, 93, 119), (60, 86, 79, 93), (100, 86, 119, 93)]
+    for name, draw in {
+            "circle1.dds": lambda d: [d.ellipse((57, 57, 122, 122), outline=(0, 0, 0, 255), width=10), d.ellipse((60, 60, 119, 119), outline=white, width=4)],
+            "1dot.png": lambda d: d.ellipse((85, 85, 94, 94), fill=white),
+            "maxz_white.png": lambda d: [d.rectangle(b, fill=white) for b in cross],
+            "crosshair_wo_middle.png": lambda d: [d.rectangle(b, fill=white) for b in cross[2:]]}.items():
+        im = Image.new("RGBA", (180, 180), (0, 0, 0, 0))
+        draw(ImageDraw.Draw(im))
+        im.save(tmp / "crosshairs" / name)
+    for name, tone in (("S4_20250311_212519.jpg", (70, 80, 90)), ("S4_20240721_000614.jpg", (120, 110, 90))):
+        Image.new("RGB", (2560, 1440), tone).save(tmp / "screenshots" / name)
 
 
 def draw_own(folder):
@@ -527,6 +562,9 @@ def test_page(cp, picker, tmp):
         while xml() == before_random and time.time() < end:
             time.sleep(0.1)
         check("Random wählt ein Crosshair mit Farbe und speichert", xml() != before_random, dt.js("$('#msg').textContent"))
+        # Random may pick one that can't grow to 120 %: go on with one that can
+        dt.js("post('/api/apply', {rows: sel, base: 'test_gap_cross.png', style: PLAIN})")
+        check("danach ein festes Crosshair", caption_has("test_gap_cross.png"))
         dt.js("(() => { const g = $('#scale'); g.value = 120; g.dispatchEvent(new Event('input')); g.dispatchEvent(new Event('change')); })()")
         check("Größen-Regler speichert", caption_has("120%"), dt.js("$('#caption').title") + " | " + dt.js("$('#msg').textContent"))
         click("#undo")
@@ -599,6 +637,21 @@ def test_page_fixes(dt, cp, picker):
         return $('#msg').textContent; })()""")
     check("Fehler beim Laden wird gezeigt statt still zu hängen", msg == "Test: XML gesperrt" and len(dt.errors) == errors,
           f"{msg}; {dt.errors[errors:]}")
+    msg = dt.js("""(async () => {
+        const real = renderGrid;
+        renderGrid = () => { throw new Error('Test: Anzeige'); };
+        try { await load(); } finally { renderGrid = real; }
+        return $('#msg').textContent; })()""")
+    time.sleep(0.3)
+    check("Fehler in der Anzeige heißt nicht 'Picker läuft nicht mehr'", "Test: Anzeige" in msg and "not running" not in msg, msg)
+    del dt.errors[errors:]  # that one was on purpose
+    msg = dt.js("""(async () => {
+        const real = window.fetch;
+        window.fetch = () => Promise.reject(new TypeError('weg'));
+        try { await send('/api/select', {rows: sel}); } finally { window.fetch = real; }
+        pending = 0;  // sent past the queue
+        return $('#msg').textContent; })()""")
+    check("geschlossener Picker wird als solcher gemeldet", "not running" in msg, msg)
     with picker.lock:  # leave the page as it was, so the layout check measures the same message
         picker.message, picker.saved = before_msg
         picker.rev += 1
@@ -623,7 +676,9 @@ def test_remove_button(dt, click, cp, picker):
     before_msg = (picker.message, picker.saved)
     used = {r["path"] for r in picker.rows.values()} | {picker.settings["generated"][r["path"]]["base"]
                                                       for r in picker.rows.values() if r["path"] in picker.settings["generated"]}
-    idx = dt.js("[...document.querySelectorAll('.t')].findIndex(t => !" + json.dumps(sorted(used)) + ".includes(t.dataset.n))")
+    gen = picker.settings["generated"]
+    in_loadouts = {gen[p]["base"] if p in gen else p for rows in picker.settings.get("loadouts", {}).values() for p in rows.values()}
+    idx = dt.js("[...document.querySelectorAll('.t')].findIndex(t => !" + json.dumps(sorted(used | in_loadouts)) + ".includes(t.dataset.n))")
     name = dt.js(f"document.querySelectorAll('.t')[{idx}].dataset.n")
     dt.js(f"document.querySelectorAll('.t')[{idx}].dispatchEvent(new MouseEvent('contextmenu', {{bubbles: true, cancelable: true}}))")  # right-click
     armed = dt.js(f"document.querySelectorAll('.t')[{idx}].classList.contains('arm')")
@@ -654,6 +709,7 @@ def test_themes(dt, click, cp):
     print("5b. Zahnrad und Themes")
     click("#gear")
     check("Zahnrad öffnet die Einstellungen", dt.js("$('#settings').open") is True)
+    check("Einstellungen nennen die Version", dt.js("$('#version').textContent") == cp.VERSION, dt.js("$('#version').textContent"))
     check("kein Fokusrahmen auf einem Theme beim Öffnen", dt.js("!document.activeElement.classList.contains('theme')"), dt.js("document.activeElement.id || document.activeElement.className"))
     keys = dt.js("THEMES.map(t => t[0])")
     check("alle Themes zur Auswahl", len(keys) >= 2 and dt.js("document.querySelectorAll('.theme').length") == len(keys), str(keys))
@@ -932,6 +988,39 @@ def test_review(cp, picker, tmp):
     picker.loadout(action="delete", name="Test")
     check("Loadout löschen", "Test" not in picker.settings["loadouts"])
 
+    # a loadout protects its crosshairs, and one whose file is gone anyway still brings back the rest
+    picker.apply([mains[0]], base="test_t.png", style=dict(cp.PLAIN))
+    picker.loadout(action="save", name="Test")
+    there = picker.rows[mains[1]]["path"]
+    picker.apply(mains[:2], base="test_corners.png", style=dict(cp.PLAIN))
+    try:
+        picker.remove(name="test_t.png")
+        said = ""
+    except cp.UserError as err:
+        said = str(err)
+    check("Crosshair eines Loadouts lässt sich nicht entfernen", "loadout Test" in said and (cp.IMG_DIR / "test_t.png").is_file(), said)
+    (cp.IMG_DIR / "test_t.png").rename(tmp / "test_t.png")
+    picker.loadout(action="load", name="Test")
+    check("Loadout mit fehlendem Crosshair: der Rest kommt zurück, Meldung nennt die Waffe",
+          picker.rows[mains[1]]["path"] == there and picker.rows[mains[0]]["path"] == "test_corners.png"
+          and picker.rows[mains[0]]["weapon"] in picker.message, picker.message)
+    (tmp / "test_t.png").rename(cp.IMG_DIR / "test_t.png")
+    picker.settings["saves"] = 0
+    picker.apply([mains[0]], base="1dot.png", style=dict(cp.PLAIN))
+    picker.loadout(action="load", name="Test")
+    check("Neustart-Hinweis zählt jedes Speichern einmal", picker.settings["saves"] == 2, str(picker.settings["saves"]))
+    picker.loadout(action="delete", name="Test")
+
+    # Undo after another resolution was set: the crosshair it brings back has the new size
+    picker.apply([mains[0]], base="test_gap_cross.png", style={**cp.PLAIN, "colour": [255, 40, 170], "name": "pink"})
+    old = picker.rows[mains[0]]["path"]
+    picker.apply([mains[0]], base="1dot.png", style=dict(cp.PLAIN))
+    picker.set_game_height(height=1080)
+    picker.undo()
+    with Image.open(cp.IMG_DIR / old) as im:
+        check("Rückgängig nach Auflösungswechsel: richtige Größe", picker.rows[mains[0]]["path"] == old and im.size == (90, 90), f"{im.size}")
+    picker.set_game_height(height=None)
+
     # look-alike families: one tile per design, the other fields of view behind it
     fams = [t for t in picker.tiles if t.get("family")]
     leads = [t for t in fams if t["lead"]]
@@ -947,6 +1036,23 @@ def test_review(cp, picker, tmp):
     check("kaputte Einstellungen: als .broken behalten, Meldung", data == {} and broken.is_file() and cp.SETTINGS_PROBLEM
           and broken.read_text(encoding="utf-8").startswith(good[:20]), str(cp.SETTINGS_PROBLEM)[:60])
     broken.unlink()
+    cp.SETTINGS.write_text(good, encoding="utf-8")
+    cp.SETTINGS_PROBLEM = None
+
+    # values of the wrong kind: the picker starts with the rest, and a copy of the file is kept
+    fine = json.loads(good)
+    name = next(iter(fine["generated"]))
+    odd = {"loadouts": [], "shot_pair": None, "saves": "x", "background": 5, "window": 1, "favourites": [1, "1dot.png"],
+           "shot_scene": {"a.jpg": 3}, "generated": {name: fine["generated"][name], "gen_x.png": 5, "..\\x.png": fine["generated"][name]}}
+    cp.SETTINGS.write_text(json.dumps({**fine, **odd}), encoding="utf-8")
+    try:
+        kept = cp.Picker().settings
+        time.sleep(0.5)  # its background thread saves the settings too
+        check("falsche Werte in den Einstellungen: Start klappt, Rest und Kopie bleiben", kept["favourites"] == ["1dot.png"]
+              and name in kept["generated"] and not {"gen_x.png", "..\\x.png"} & set(kept["generated"]) and broken.is_file() and bool(cp.SETTINGS_PROBLEM), str(cp.SETTINGS_PROBLEM))
+    except Exception as err:
+        check("falsche Werte in den Einstellungen: Start klappt, Rest und Kopie bleiben", False, repr(err))
+    broken.unlink(missing_ok=True)
     cp.SETTINGS.write_text(good, encoding="utf-8")
     cp.SETTINGS_PROBLEM = None
 

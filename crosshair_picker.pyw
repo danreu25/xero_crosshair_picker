@@ -45,8 +45,9 @@ from urllib.parse import parse_qs, urlparse
 from xml.sax.saxutils import escape, unescape
 
 import numpy as np
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageStat, ImageTk
+from PIL import Image, ImageChops, ImageFilter, ImageStat, ImageTk
 
+VERSION = "1.3.2"  # shown in Settings; a release tag has to be "v" + this (release.yml checks it)
 APP_DIR = Path(__file__).resolve().parent  # the picker's own files (page, icon)
 # Browser profile and log: not next to the game, that folder is in OneDrive.
 DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or APP_DIR) / "XeroCrosshairPicker"
@@ -255,27 +256,69 @@ BOOT = int(time.time() * 1000)  # tells the page a newer picker answered (its re
 SETTINGS_PROBLEM = None  # set when crosshair_picker.json could not be read: the page says so
 
 
+def put_aside(copy):
+    """Keeps a damaged crosshair_picker.json as crosshair_picker.json.broken (.broken2, ... if there is one
+    already) and returns that name. copy: the file itself stays too, because most of it is still used."""
+    n = 1
+    while (broken := SETTINGS.with_name(f"{SETTINGS.name}.broken{n if n > 1 else ''}")).exists():
+        n += 1
+    try:
+        if copy:
+            shutil.copyfile(SETTINGS, broken)
+        else:
+            SETTINGS.replace(broken)
+    except OSError:
+        pass
+    return broken.name
+
+
+def whole_recipe(raw):
+    """A generated file's recipe with every style value in it, or None if it can't be used."""
+    try:
+        recipe = {**PLAIN, **{k: v for k, v in raw.items() if v is not None}}
+        clean_style(recipe)
+        return recipe if isinstance(recipe["name"], str) and Path(recipe["base"]).name == recipe["base"] else None
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
+def usable_settings(data):
+    """(the part of the settings the picker can work with, whether that is all of it)."""
+    number = lambda v: isinstance(v, (int, float))
+    kinds = {"favourites": list, "generated": dict, "presets": dict, "shot_scene": dict, "window": dict, "loadouts": dict,
+             "main_weapons": list, "shot_pair": int, "saves": int, "background": str}
+    good = {k: v for k, v in data.items() if k not in kinds or isinstance(v, kinds[k])}
+    inside = {
+        "favourites": lambda v: [n for n in v if isinstance(n, str)],
+        "generated": lambda v: {n: r for n, raw in v.items() if n.startswith(GEN_PREFIX) and Path(n).name == n and (r := whole_recipe(raw))},
+        "shot_scene": lambda v: {n: s for n, s in v.items() if isinstance(s, list) and len(s) == 2 and all(map(number, s))},
+        "loadouts": lambda v: {n: rows for n, rows in v.items() if isinstance(rows, dict) and all(isinstance(p, str) for p in rows.values())}}
+    complete = len(good) == len(data)
+    for key, keep in inside.items():
+        if key in good:
+            before = len(good[key])
+            good[key] = keep(good[key])
+            complete = complete and len(good[key]) == before
+    return good, complete
+
+
 def load_settings():
-    """The saved settings. A file that is not valid JSON is kept as crosshair_picker.json.broken
-    (never overwritten), and values of the wrong kind are left out, so one typo loses nothing for good."""
+    """The saved settings. A file that is not valid JSON is put aside, never overwritten; values of the
+    wrong kind are left out (with a copy of the file kept), so one typo loses nothing for good."""
     global SETTINGS_PROBLEM
     try:
         data = json.loads(SETTINGS.read_text(encoding="utf-8-sig"))
+        if not isinstance(data, dict):
+            raise ValueError("not a list of settings")
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as err:
-        broken = SETTINGS.with_name(SETTINGS.name + ".broken")
-        try:
-            if not broken.exists():
-                SETTINGS.replace(broken)
-        except OSError:
-            pass
-        SETTINGS_PROBLEM = f"crosshair_picker.json couldn't be read ({err}); it was kept as {broken.name}. Started with defaults."
+        SETTINGS_PROBLEM = f"crosshair_picker.json couldn't be read ({err}); it was kept as {put_aside(copy=False)}. Started with defaults."
         return {}
-    if not isinstance(data, dict):
-        return {}
-    kinds = {"favourites": list, "generated": dict, "presets": dict, "shot_scene": dict, "window": dict}
-    return {k: v for k, v in data.items() if k not in kinds or isinstance(v, kinds[k])}
+    good, complete = usable_settings(data)
+    if not complete:
+        SETTINGS_PROBLEM = f"Parts of crosshair_picker.json couldn't be used and were left out. The file was kept as {put_aside(copy=True)}."
+    return good
 
 
 STYLE_KEY = "crosshair-picker-style"  # generated files carry their recipe, so a lost settings file can be rebuilt
@@ -667,13 +710,6 @@ def scene_stats(path):
     return [round(float(a.mean()), 1), round(float(busy), 2)]
 
 
-def paste_center(base, im):
-    """Alpha-composite im onto the centre of base; parts outside base are cut off."""
-    layer = Image.new("RGBA", base.size, (0, 0, 0, 0))
-    layer.paste(im, ((base.width - im.width) // 2, (base.height - im.height) // 2))
-    base.alpha_composite(layer)
-
-
 def change_lines(src, line):
     """Lines and dots `line` screen pixels thicker (or thinner when negative), in their own colour.
 
@@ -849,51 +885,6 @@ def line_range(src, scale=100, upto=None):
     return (-1 if thin[:2] == before[:2] and thin[2] >= 0.4 * before[2] else 0), thickest
 
 
-def build_crosshair(canvas, dot=2, length=6, thickness=2, gap=4, outline=1, t_style=False):
-    """A white crosshair (dot and/or four lines) on a transparent square, with an optional black outline."""
-    im = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(im)
-    c0 = (canvas - thickness) // 2
-
-    def box(x, y, w, h):
-        if w > 0 and h > 0:
-            draw.rectangle([x, y, x + w - 1, y + h - 1], fill=(255, 255, 255, 255))
-
-    if length:
-        box(c0 + thickness + gap, c0, length, thickness)
-        box(c0 - gap - length, c0, length, thickness)
-        box(c0, c0 + thickness + gap, thickness, length)
-        if not t_style:
-            box(c0, c0 - gap - length, thickness, length)
-    if dot:
-        off = (thickness - dot) // 2
-        box(c0 + off, c0 + off, dot, dot)
-    if outline:
-        grown = im.getchannel("A").filter(ImageFilter.MaxFilter(2 * outline + 1))
-        black = Image.new("L", im.size, 0)
-        base = Image.merge("RGBA", [black, black, black, grown])
-        base.alpha_composite(im)
-        im = base
-    return im
-
-
-def make_icon():
-    """A small pink glow crosshair as the window and shortcut icon."""
-    if ICON.exists():
-        return
-    look = LOOKS[0][1]
-    shape = build_crosshair(40, dot=2, length=5, thickness=2, gap=2, outline=1)
-    img = make_variant(shape, look["colour"], True, 8, 70, 0, look["glow_colour"])
-    img = img.crop(img.getchannel("A").point(lambda v: 255 if v > 60 else 0).getbbox())  # drop the faint glow edge
-    side = max(img.size) + 2
-    square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
-    paste_center(square, img)
-    try:
-        square.resize((256, 256), Image.LANCZOS).save(ICON, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (256, 256)])
-    except OSError:
-        pass
-
-
 def glow_name(style):
     """"dark blue glow", or "glow" for a tone of your own."""
     tone = tuple(style.get("glow_colour") or style.get("colour") or ())
@@ -995,13 +986,15 @@ class Picker:
         self.rows = {}  # iid -> {"weapon", "path", "main"}, in display order
         self.selected = []
         self.info = {}  # image file name -> facts
-        self.line_ranges = {}  # (base, scale, side, file version) -> (thinnest, thickest) Line setting
+        self.line_ranges = {}  # (base, scale, side, file version, upto) -> (thinnest, thickest) Line setting
         self.analysed = load_analysis()  # image file name -> facts as analyse() found them
         self.tiles = []
         self.members = {}  # shape -> file names
         self.folder_stamp = None
         self.xml_mtime = None
-        self.images = OrderedDict()
+        self.images = OrderedDict()  # finished pictures for the page
+        self.screens = OrderedDict()  # crosshairs at the size of the game's square or a tile (screen_picture)
+        self.dark_scenes, self.medium_scenes = [], []  # calm backgrounds, filled by sort_scenes
         self.shots = sorted((p for p in SHOT_DIR.iterdir() if p.suffix.lower() in SHOT_EXTS),
                             key=lambda p: p.stat().st_mtime, reverse=True) if SHOT_DIR.is_dir() else []
         self.game_height, self.height_source = 1080, "a guess"
@@ -1031,7 +1024,6 @@ class Picker:
         self.shot_pair = int(self.settings.get("shot_pair", 0))
         have = {p.name for p in self.shots}
         self.targets = {f"{n}#{i}": (x, y) for i, (n, x, y) in enumerate(TARGETS) if n in have}
-        self.by_light = [p.name for p in self.shots]
         self.refresh()
         self.migrate_generated()
         self.redraw_for_resolution()
@@ -1039,13 +1031,14 @@ class Picker:
         threading.Thread(target=self.sort_scenes, daemon=True).start()  # last: it saves the settings too
 
     def redraw_for_resolution(self):
-        """Draw the files in use (and in loadouts) again if they are out of date: the game runs at another
+        """Draw the files in use (also in loadouts and undo steps) again if they are out of date: the game runs at another
         resolution now, their base image was improved, or the picker draws better than back then."""
         gen = self.settings["generated"]
         in_use = {row["path"] for row in self.rows.values()}
         in_use |= {name for rows in self.settings.get("loadouts", {}).values() for name in rows.values()}
+        in_use |= {name for step in self.undo_stack if isinstance(step, str) for _, _, name in parse_slots(step)}
         for name in in_use:
-            if name.startswith(GEN_PREFIX) and name not in gen and (recipe := recipe_of(IMG_DIR / name)):
+            if name.startswith(GEN_PREFIX) and name not in gen and (recipe := whole_recipe(recipe_of(IMG_DIR / name))):
                 gen[name] = {"render": RENDER, **recipe}
             style = gen.get(name)
             if not style or not (IMG_DIR / style["base"]).is_file() or drawn_for(IMG_DIR / name, IMG_DIR / style["base"], self.side):
@@ -1132,12 +1125,12 @@ class Picker:
             rep = min(plain_files or group, key=lambda f: (not f["white"], bool(COPY_HINT.search(f["name"])),
                                                            len(f["name"]), f["name"].lower()))
             search = " ".join(f["name"].lower() for f in group)
-            tiles.append({"name": rep["name"], "kind": rep["kind"], "shape": shape, "extra": False, "search": search,
+            tiles.append({"name": rep["name"], "kind": rep["kind"], "shape": shape, "extra": False, "search": search, "title": crosshair_name(rep["name"]),
                           "v": rep["v"], "shown": rep["shown"], "ink": rep["ink"]})
             # Hand-made two-colour art can't be made with the colour row, so it keeps its own picture.
             for f in group:
                 if f["two_tone"] and f is not rep:
-                    tiles.append({"name": f["name"], "kind": f["kind"], "shape": shape, "extra": True, "search": f["name"].lower(),
+                    tiles.append({"name": f["name"], "kind": f["kind"], "shape": shape, "extra": True, "search": f["name"].lower(), "title": crosshair_name(f["name"]),
                                   "v": f["v"], "shown": f["shown"], "ink": f["ink"]})
         tiles.sort(key=lambda t: (t["shown"], t["ink"], t["name"].lower()))
         # Look-alikes: the same design for another field of view. They sit together behind one tile
@@ -1252,8 +1245,8 @@ class Picker:
     def line_range(self, base, scale, upto=None):
         """The Line settings this crosshair allows at this size; with upto only as far as that setting."""
         key = (base, scale, self.side, self.file_version(base))
-        if key in self.line_ranges:
-            return self.line_ranges[key]
+        if key + (None,) in self.line_ranges:  # the whole range is known: no need to look at a part of it
+            return self.line_ranges[key + (None,)]
         part = key + (upto,)
         if part not in self.line_ranges:
             try:
@@ -1274,16 +1267,17 @@ class Picker:
             for iid, row in self.rows.items():
                 base = self.base_of(iid)
                 version = self.file_version(row["path"])
-                weapons.append({"id": iid, "name": row["weapon"], "main": row["main"], "path": row["path"], "base": base,
+                weapons.append({"id": iid, "name": row["weapon"], "main": row["main"], "path": row["path"], "base": base, "title": crosshair_name(base),
                                 "shape": self.info.get(base, {}).get("shape", ""), "style": self.style_of(iid),
                                 "maxScale": self.info.get(base, {}).get("max_scale", 300),
                                 "lineRange": self.line_range(base, self.fit_style(base, self.style_of(iid))["scale"])
                                 if iid in self.selected[:1] else None,
                                 "label": self.display(row["path"]), "missing": not version, "v": version})
             return {"rev": self.rev, "tilesRev": self.tiles_rev, "weapons": weapons, "selected": self.selected,
-                    "tiles": [{**{k: t[k] for k in ("name", "kind", "shape", "extra", "search", "v")},
+                    "tiles": [{**{k: t[k] for k in ("name", "title", "kind", "shape", "extra", "search", "v")},
                                **{k: t[k] for k in ("family", "lead", "fov") if k in t}} for t in self.tiles],
-                    "favourites": self.settings["favourites"], "tab": self.settings.get("tab"),
+                    "favourites": self.settings["favourites"], "tab": self.settings.get("tab"), "tabs": TABS + [FAV_TAB],
+                    "version": VERSION,
                     "colours": COLOURS, "looks": LOOKS, "glows": GLOWS, "glowSize": GLOW_SIZE, "glowStrength": GLOW_STRENGTH, "glowLevels": GLOW_LEVELS,
                     "renderKey": f"{RENDER}.{self.side}.{CODE}", "gameFolder": str(ROOT), "folderPicked": ROOT != APP_DIR, "gameHeight": self.game_height,
                     "detectedHeight": self.detected_height, "heightSource": self.height_source,
@@ -1332,6 +1326,7 @@ class Picker:
             write_xml(text)
             self.xml_mtime = XML.stat().st_mtime_ns
             self.undo_stack.append(old)
+            self.settings["saves"] = self.settings.get("saves", 0) + 1  # see reload_hint
             changed = [iid for iid, name in changes.items() if self.rows[iid]["path"] != name]
             changed = changed or list(changes)
             first = next(iter(changes.values()))
@@ -1367,19 +1362,24 @@ class Picker:
                     raise UserError("That loadout is gone.")
                 wanted = {iid: path for iid, path in loadouts[name].items() if iid in self.rows}
                 gen = self.settings["generated"]
-                for path in set(wanted.values()):  # a variant deleted since: drawn again from its recipe
-                    if not (IMG_DIR / path).is_file():
-                        if path in gen and (IMG_DIR / gen[path]["base"]).is_file():
-                            self.realise(gen[path]["base"], {k: gen[path].get(k, v) for k, v in PLAIN.items()})
-                        else:
-                            raise UserError(f"{path} is missing, so the loadout can't be put back.")
+                there = {}  # file in the loadout -> file to use now; missing ones are left out
+                for path in set(wanted.values()):
+                    if (IMG_DIR / path).is_file():
+                        there[path] = path
+                    elif path in gen and (IMG_DIR / gen[path]["base"]).is_file():  # a variant deleted since: drawn again from its recipe
+                        there[path] = self.realise(gen[path]["base"], {k: gen[path].get(k, v) for k, v in PLAIN.items()})
+                kept = [self.rows[iid]["weapon"] for iid, path in wanted.items() if path not in there]
+                wanted = {iid: there[path] for iid, path in wanted.items() if path in there}
+                if not wanted:
+                    raise UserError("The crosshairs of that loadout are all gone from the crosshairs folder.")
                 try:
                     self.write_changes(wanted)
                 except PermissionError as err:
                     raise UserError(NOT_WRITABLE) from err
                 except OSError as err:
                     raise UserError(f"Couldn't save: {err}") from err
-                self.message = f"✓ Loadout {name}. " + self.reload_hint()
+                left_out = f" ({', '.join(kept)}: crosshair missing, not changed)" if kept else ""
+                self.message = f"✓ Loadout {name}{left_out}. " + self.reload_hint()
             elif action == "delete":
                 loadouts.pop(name, None)
                 self.save_settings()
@@ -1409,7 +1409,7 @@ class Picker:
             self.game_height = height or self.detected_height
             self.side = round(self.game_height / SCREEN_SHARE)
             self.images.clear()
-            self.__dict__.get("screens", {}).clear()
+            self.screens.clear()
             self.line_ranges.clear()
             self.redraw_for_resolution()  # the crosshairs in use, drawn for the new size
             self.message, self.saved = f"Crosshairs are now drawn for {self.game_height}p. " + self.reload_hint(), True
@@ -1426,11 +1426,9 @@ class Picker:
             self.rev += 1
 
     def reload_hint(self):
-        """How to make the game load the change. The first times with the whole command: ↑ only
+        """How to make the game load the change. The first three saves name the whole command: ↑ only
         brings it back after it was typed once."""
-        saves = self.settings.get("saves", 0)
-        self.settings["saves"] = saves + 1
-        if saves < 3:
+        if self.settings.get("saves", 0) <= 3:
             return "Reload in the game: F11 · type reload crosshairs · Enter · F11"
         return "Reload in the game: F11 · ↑ · Enter · F11"
 
@@ -1500,7 +1498,7 @@ class Picker:
 
     def remove(self, name=None, **_):
         """Take a crosshair out of the collection: its file (and its colour/glow copies) move to
-        crosshairs/_removed. Crosshairs a weapon uses stay."""
+        crosshairs/_removed. Crosshairs a weapon or a loadout uses stay."""
         with self.lock:
             self.refresh()
             f = self.info.get(name)
@@ -1511,10 +1509,13 @@ class Picker:
             else:  # the tile stands for its shape: the plain, colour and glow copies go together
                 files = [m["name"] for m in self.members.get(f["shape"], [f]) if m["name"] == name or not m["two_tone"]]
             gen = self.settings["generated"]
-            for iid, row in self.rows.items():
-                used = row["path"] if row["path"] not in gen else gen[row["path"]]["base"]
-                if used in files:
+            used = lambda path: (gen[path]["base"] if path in gen else path) in files
+            for row in self.rows.values():
+                if used(row["path"]):
                     raise UserError(f"{name} is in use ({row['weapon']}). Pick another crosshair for it first.")
+            for loadout, rows in self.settings.get("loadouts", {}).items():
+                if any(used(path) for path in rows.values()):
+                    raise UserError(f"{name} is part of your loadout {loadout}. Delete or replace that loadout first.")
             folder = IMG_DIR / REMOVED
             moved = []
             try:
@@ -1591,7 +1592,6 @@ class Picker:
             self.settings.pop("shot_light", None)
             self.settings["shot_scene"] = stats
             self.dark_scenes, self.medium_scenes = dark, medium
-            self.by_light = calm
             self.rev += 1
             self.save_settings()
 
@@ -1599,7 +1599,7 @@ class Picker:
         """Number of background pairs the preview can step through."""
         if len(self.targets) >= 2:
             return len(self.targets) // 2
-        return max(1, len(getattr(self, "medium_scenes", [])), len(getattr(self, "dark_scenes", [])))
+        return max(1, len(self.medium_scenes), len(self.dark_scenes))
 
     def own_background(self):
         """Your own preview picture (file name in BG_DIR), if you picked one."""
@@ -1643,7 +1643,7 @@ class Picker:
         if len(ids) >= 2:
             k = self.shot_pair % self.scene_pairs()
             return {"scenes": ids[2 * k:2 * k + 2]}
-        medium, dark = getattr(self, "medium_scenes", []), getattr(self, "dark_scenes", [])
+        medium, dark = self.medium_scenes, self.dark_scenes
         if not medium or not dark:
             name = self.shots[0].name if self.shots else ""
             return {"scenes": [name, name]}
@@ -1766,17 +1766,16 @@ class Picker:
         """A file at a size the game square (or a tile) needs; the last 150 are kept (about 50 MB at most)."""
         key = (str(path), mtime, side)
         with self.lock:
-            screens = self.__dict__.setdefault("screens", OrderedDict())
-            if key in screens:
-                screens.move_to_end(key)
-                return screens[key]
+            if key in self.screens:
+                self.screens.move_to_end(key)
+                return self.screens[key]
         im = source(str(path), mtime)
         # the game's own size always as the game draws it; only tiles are larger than their picture
         im = enlarge(im, side) if side > self.side and side >= 1.5 * max(im.size) else on_screen(im, side)
         with self.lock:
-            screens[key] = im
-            while len(screens) > 150:
-                screens.popitem(last=False)
+            self.screens[key] = im
+            while len(self.screens) > 150:
+                self.screens.popitem(last=False)
         return im
 
     def picture(self, query):
@@ -2311,7 +2310,6 @@ def main():
         if not folder:
             return
         set_game_folder(folder)
-    make_icon()
     version = code_version()
     try:
         server = PickerServer(("127.0.0.1", PORT), Handler)
@@ -2348,6 +2346,6 @@ if __name__ == "__main__":
         main()
     except Exception:
         traceback.print_exc()
-        ctypes.windll.user32.MessageBoxW(None, "The picker hit an error and has to close.\n\n"
+        ctypes.windll.user32.MessageBoxW(None, f"The picker ({VERSION}) hit an error and has to close.\n\n"
                                          f"Details (to send to whoever gave you the picker):\n{DATA_DIR / 'log.txt'}\n\n"
                                          + traceback.format_exc()[-800:], "Crosshair Picker", 0x10)

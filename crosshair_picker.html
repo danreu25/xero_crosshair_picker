@@ -240,6 +240,7 @@
   dialog { padding: 22px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
   dialog::backdrop { background: #000a; }
   dialog h2 { margin: 0 0 14px; font-size: 18px; }
+  #version { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--muted); }
   dialog table { border-spacing: 0 8px; }
   dialog td:first-child { padding-right: 18px; }
   kbd { padding: 1px 6px; border-radius: 5px; background: var(--chip); font: inherit; }
@@ -382,7 +383,7 @@
 </section>
 
 <dialog id="settings" tabindex="-1" autofocus>
-  <h2>Settings</h2>
+  <h2>Settings <span id="version"></span></h2>
   <div class="label">Theme</div>
   <div id="themes"></div>
   <div class="label">Game resolution</div>
@@ -398,7 +399,6 @@
 const $ = s => document.querySelector(s);
 const enc = encodeURIComponent;
 const PLAIN = {colour: null, name: 'original', glow: 0, strength: 60, outline: 0, glow_colour: null, scale: 100, line: 0, neon: 0};
-const TABS = ['Dots', 'Lines', 'Crosses', 'T / X', 'Circles', 'Patterns', 'Shapes', 'OS', 'Animated', '★'];
 const TAB_HINT = {Lines: 'Slits and straight lines', Patterns: 'Several dots, e.g. the spread of a weapon', Shapes: 'Chevrons, triangles, brackets and everything else', OS: 'Art and effects, e.g. for melee: files that start with os_', Animated: 'GIFs that move. They keep their own colours'};
 const FAV = '★';
 const STAR = '<svg viewBox="0 0 16 16" fill="currentColor"><path d="m8 1.6 1.9 4 4.4.5-3.3 3 .9 4.3L8 11.2l-3.9 2.2.9-4.3-3.3-3 4.4-.5z"/></svg>';
@@ -440,19 +440,32 @@ function post(path, body) {  // one request at a time, in the order you made the
   return run;
 }
 
+const NOT_RUNNING = 'The picker is not running any more. Start it again.';
+
+// An error while drawing the page is not the same as a closed picker: say which one it is
+function pageError(e) {
+  showMsg(`This window has a problem (${e.message}). Close the picker and start it again.`, 'bad');
+  setTimeout(() => { throw e; });  // and let the browser report it
+}
+
 async function send(path, body) {
+  let j;
   try {
     const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
-    const j = await r.json().catch(() => ({error: `The picker answered with an error (${r.status}). See log.txt in %LOCALAPPDATA%\\XeroCrosshairPicker.`}));
+    j = await r.json().catch(() => ({error: `The picker answered with an error (${r.status}). See log.txt in %LOCALAPPDATA%\\XeroCrosshairPicker.`}));
+  } catch (e) {
+    showMsg(NOT_RUNNING, 'bad');
+    return {};
+  } finally {
     pending--;
+  }
+  try {
     if (j.state) setState(j.state);      // first: drawing the state rewrites the message line
     if (j.error) showMsg(j.error, 'bad');
-    return j;
   } catch (e) {
-    pending = Math.max(0, pending - 1);
-    showMsg('The picker is not running any more. Start it again.', 'bad');
-    return {};
+    pageError(e);
   }
+  return j;
 }
 
 function setState(st) {
@@ -709,7 +722,7 @@ $('#discord').onclick = async e => {
 function renderTabs() {
   const box = $('#tabs');
   if (!box.children.length) {
-    for (const t of TABS) {
+    for (const t of S.tabs) {
       const b = document.createElement('button');
       b.className = 'tab';
       b.textContent = t;
@@ -762,7 +775,7 @@ function renderGrid() {
       d.dataset.n = t.name;
       d.tabIndex = -1;
       d.setAttribute('role', 'button');
-      d.setAttribute('aria-label', plainName(t.name));
+      d.setAttribute('aria-label', t.title);
       const i = new Image();
       i.loading = 'lazy';
       i.alt = '';
@@ -825,13 +838,14 @@ function markTiles(list) {
     const t = list.find(x => x.name === w.base) || list.find(x => x.shape === w.shape && !x.extra);
     if (t && !used.has(t.name)) used.set(t.name, []);  // other weapons: only blocks removing
   }
+  const titles = new Map(list.map(t => [t.name, t.title]));
   for (const d of grid.querySelectorAll('.t')) {
     const by = used.get(d.dataset.n);
     d.classList.toggle('on', ring.has(d.dataset.n));
     d.classList.toggle('used', !!by);
     d.classList.toggle('fav', S.favourites.includes(d.dataset.n));
     if (by && by.length) d.dataset.uses = by.length; else delete d.dataset.uses;
-    d.title = plainName(d.dataset.n) + (by && by.length ? `\nUsed by ${by.join(', ')}` : '')
+    d.title = titles.get(d.dataset.n) + (by && by.length ? `\nUsed by ${by.join(', ')}` : '')
       + (/\.gif$/i.test(d.dataset.n) ? '\nAnimated: keeps its own colours' : '')
       + '\nClick to use · right-click to remove';
   }
@@ -957,33 +971,26 @@ function showPreview(now, next, caption, nowSize, nextSize) {
     view.classList.toggle('stack', stack);
     view.style.gridTemplateColumns = stack ? '1fr' : `repeat(${S.scenes.length}, 1fr)`;
     view.textContent = '';
-    const rows = [['', next && b ? next : now, next && b ? b : a]];
-    for (const [label, url, probe] of rows) {
-      for (const [n, bg] of S.scenes.entries()) {
-        const cell = document.createElement('div');
-        cell.className = 'cell';
-        cell.style.backgroundImage = shotBg(bg);
-        cell.classList.toggle('empty', !bg);
-        if (dpr !== 1) cell.style.backgroundSize = `${720 / dpr}px ${720 / dpr}px`;
-        if (label) {
-          const tag = document.createElement('span');
-          tag.textContent = label;
-          cell.append(tag);
-        }
-        view.append(cell);
-        if (probe) {
-          const im = new Image();
-          im.alt = '';
-          im.src = url;
-          // one picture pixel = one screen pixel: CSS pixels are bigger when Windows scales the display
-          const w = probe.naturalWidth / dpr, h = probe.naturalHeight / dpr;
-          im.style.width = w + 'px';
-          im.style.height = h + 'px';
-          im.style.left = Math.floor((cell.clientWidth - w) / 2 * dpr) / dpr + 'px';
-          im.style.top = Math.floor((cell.clientHeight - h) / 2 * dpr) / dpr + 'px';
-          cell.append(im);
-          if (next && a && n === 0) cell.append(nowChip(cell, now, a));
-        }
+    const url = next && b ? next : now, probe = next && b ? b : a;
+    for (const [n, bg] of S.scenes.entries()) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.style.backgroundImage = shotBg(bg);
+      cell.classList.toggle('empty', !bg);
+      if (dpr !== 1) cell.style.backgroundSize = `${720 / dpr}px ${720 / dpr}px`;
+      view.append(cell);
+      if (probe) {
+        const im = new Image();
+        im.alt = '';
+        im.src = url;
+        // one picture pixel = one screen pixel: CSS pixels are bigger when Windows scales the display
+        const w = probe.naturalWidth / dpr, h = probe.naturalHeight / dpr;
+        im.style.width = w + 'px';
+        im.style.height = h + 'px';
+        im.style.left = Math.floor((cell.clientWidth - w) / 2 * dpr) / dpr + 'px';
+        im.style.top = Math.floor((cell.clientHeight - h) / 2 * dpr) / dpr + 'px';
+        cell.append(im);
+        if (next && a && n === 0) cell.append(nowChip(cell, now, a));
       }
     }
     // Under the preview: the size on screen as a chip, then the name. The whole description is the tooltip.
@@ -1035,13 +1042,6 @@ function nowChip(cell, url, probe) {
   return box;
 }
 
-const COLOUR_WORDS = /\b(white|weiss|weis|black|schwarz|colou?r(ed)?|red|rot|blue|blau|green|gruen|pink)\b/gi;
-const plainName = n => {  // "maxz_white.png" -> "Maxz", as the picker names it
-  const words = (n || '').replace(/\.[a-z]+$/i, '').replace(/^(os|anim)_/i, '').replace(/[_-]+/g, ' ').trim();
-  const t = words.replace(COLOUR_WORDS, '').replace(/\s+/g, ' ').trim() || words;
-  return t.charAt(0).toUpperCase() + t.slice(1);
-};
-
 function renderPreview() {
   const w = first();
   const title = $('#title');
@@ -1062,15 +1062,15 @@ function renderPreview() {
     return;
   }
   const now = img(w.path, PLAIN, 0, w.v);
-  const hv = (S.tiles.find(t => t.name === hover) || {}).v;
+  const over = S.tiles.find(t => t.name === hover) || {};
   if (hover) {
-    showPreview(now, img(hover, st, 0, hv), {bold: hover, name: plainName(hover), tail: 'click to use'},
-                measure(w.base, w.style, w.v), measure(hover, st, hv));
+    showPreview(now, img(hover, st, 0, over.v), {bold: hover, name: over.title || hover, tail: 'click to use'},
+                measure(w.base, w.style, w.v), measure(hover, st, over.v));
   } else if (hoverStyle) {
-    showPreview(now, img(w.base, st, 0, w.v), {text: w.label, name: plainName(w.base)}, measure(w.base, w.style, w.v), measure(w.base, st, w.v));
+    showPreview(now, img(w.base, st, 0, w.v), {text: w.label, name: w.title}, measure(w.base, w.style, w.v), measure(w.base, st, w.v));
   } else {
     showPreview(now, null, {text: sel.length > 1 ? sel.map(id => weapon(id).name).join(', ') : w.label,
-                            name: sel.length > 1 ? `${sel.length} weapons` : plainName(w.base)}, measure(w.base, w.style, w.v));
+                            name: sel.length > 1 ? `${sel.length} weapons` : w.title}, measure(w.base, w.style, w.v));
   }
 }
 
@@ -1422,19 +1422,24 @@ function fillHeights() {  // Auto (what was found and where), then the usual scr
   box.value = S.heightChosen ? String(S.gameHeight) : '';
 }
 $('#changeFolder').onclick = () => { post('/api/game_folder'); $('#settings').close(); };
-$('#gear').onclick = () => { fillHeights(); $('#folderPath').textContent = S.gameFolder; $('#changeFolder').hidden = !S.folderPicked; renderThemes(); applyTheme(S.theme); $('#settings').showModal(); $('#settings').focus(); };  // no focus ring on the first theme
+$('#gear').onclick = () => { fillHeights(); $('#version').textContent = S.version; $('#folderPath').textContent = S.gameFolder; $('#changeFolder').hidden = !S.folderPicked; renderThemes(); applyTheme(S.theme); $('#settings').showModal(); $('#settings').focus(); };  // no focus ring on the first theme
 
 
 /* ---- start ---- */
 
 async function load() {
+  let r, j;
   try {
-    const r = await fetch('/api/state');
-    const j = await r.json();
-    if (!r.ok || j.error) return showMsg(j.error || 'Something went wrong.', 'bad');
+    r = await fetch('/api/state');
+    j = await r.json();
+  } catch (e) {
+    return showMsg(NOT_RUNNING, 'bad');
+  }
+  if (!r.ok || j.error) return showMsg(j.error || 'Something went wrong.', 'bad');
+  try {
     setState(j);
   } catch (e) {
-    showMsg('The picker is not running any more. Start it again.', 'bad');
+    pageError(e);
   }
 }
 load();
@@ -1446,7 +1451,7 @@ beat.onmessage = async () => {
     const r = await (await fetch('/api/rev')).json();
     if (typeof r.rev === 'number' && (!S || r.rev !== S.rev) && !dragging && !pending) load();  // !S: first load failed, try again
   } catch (e) {
-    showMsg('The picker is not running any more. Start it again.', 'bad');
+    showMsg(NOT_RUNNING, 'bad');
   }
 };
 addEventListener('pagehide', () => navigator.sendBeacon('/api/bye', new Blob(['{}'], {type: 'application/json'})));

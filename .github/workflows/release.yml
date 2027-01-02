@@ -21,6 +21,27 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: The tag has to be the version in the picker
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          if (-not (Select-String -Path crosshair_picker.pyw -SimpleMatch ('VERSION = "' + "${{ github.ref_name }}".TrimStart("v") + '"') -Quiet)) {
+            throw "VERSION in crosshair_picker.pyw is not ${{ github.ref_name }}"
+          }
+
+      - name: Test (no build, no release if one fails)
+        shell: bash
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          python -m pip install -q numpy==1.26.4 pillow==10.4.0
+          python crosshair_picker_test.py writing_xml & one=$!
+          python crosshair_picker_test.py writing_settings & two=$!
+          python crosshair_picker_test.py start rendering game review & three=$!
+          failed=0
+          for job in $one $two $three; do wait $job || failed=1; done
+          exit $failed
+
       - name: Build the app (PyInstaller, picker packed inside)
         run: python build_app.py --share
 
