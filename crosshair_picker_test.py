@@ -447,6 +447,11 @@ def test_page(cp, picker, tmp):
         check("Größe in Bildschirm-Pixeln, neu gegen jetzt", any(w in dt.js("$('#caption').title") for w in ("px (now", "px on your screen, as now")), dt.js("$('#caption').title"))
         dt.call("Input.dispatchMouseEvent", type="mouseMoved", x=5, y=5)
         time.sleep(0.6)
+        dt.js("window._copied = ''; Object.defineProperty(navigator, 'clipboard', {value: {writeText: async t => { window._copied = t; }}, configurable: true}); document.querySelector('#discord').click()")
+        time.sleep(0.2)
+        check("Klick auf den Discord-Namen kopiert ihn und sagt es", dt.js("window._copied") == "lumii3947" and dt.js("document.querySelector('#discord').textContent") == "copied")
+        time.sleep(1.6)
+        check("danach steht der Name wieder da", dt.js("document.querySelector('#discord').textContent") == "lumii3947")
         check("ohne Prüfen: nur jetzt, zwei Hintergründe (2 Felder)", dt.js("document.querySelectorAll('#view .cell').length") == 2)
         names = dt.js("S.scenes")
         check("Hintergründe: zwei verschiedene Spielszenen mit Spieler", len(names) == 2 and names[0] != names[1]
