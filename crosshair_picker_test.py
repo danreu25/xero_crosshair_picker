@@ -59,6 +59,12 @@ def copy_files():
     shutil.copy(HERE / "xml" / "crosshairs.xml", tmp / "xml" / "crosshairs.xml")
     if (HERE / "crosshair_picker.json").exists():
         shutil.copy(HERE / "crosshair_picker.json", tmp / "crosshair_picker.json")
+        # the checks colour and resize your weapons' crosshairs, which a GIF doesn't allow: a still one instead
+        made = json.loads((HERE / "crosshair_picker.json").read_text(encoding="utf-8")).get("generated", {})
+        text = (tmp / "xml" / "crosshairs.xml").read_bytes().decode("utf-8")
+        for name in {n for n, r in made.items() if r.get("base", "").lower().endswith(".gif")} | {p.name for p in (HERE / "crosshairs").glob("*.gif")}:
+            text = text.replace(f'path="{name}"', 'path="maxz_white.png"')
+        (tmp / "xml" / "crosshairs.xml").write_bytes(text.encode("utf-8"))
     shutil.copytree(HERE / "crosshairs", tmp / "crosshairs", ignore=shutil.ignore_patterns("_duplicates"))
     draw_own(tmp / "crosshairs")
     return tmp
@@ -81,6 +87,11 @@ def draw_own(folder):
     save("test_gap_cross.png", [(59, 52, 61, 57), (59, 63, 61, 68), (52, 59, 57, 61), (63, 59, 68, 61)])
     save("test_corners.png", [b for x in (40, 70) for b in ((x, 38, x + 10, 40), (x, 80, x + 10, 82))] + [(59, 59, 61, 61)])
     save("test_t.png", [(50, 59, 57, 61), (63, 59, 70, 61), (59, 63, 61, 74), (59, 59, 61, 61)])
+    moving = [Image.new("RGB", (180, 180), (0, 0, 0)) for _ in range(3)]
+    for i, im in enumerate(moving):
+        ImageDraw.Draw(im).rectangle((80 - 20 * i, 86, 100 + 20 * i, 94), fill=(255, 40, 40))
+    moving[0].save(folder / "anim_moving_by_tester.gif", save_all=True, append_images=moving[1:], duration=100, loop=0, transparency=0, disposal=2)
+    save("os_test.png", [(40, 50, 60, 54), (62, 66, 84, 70)])
     for fov, far in ((60, 30), (75, 24), (90, 18)):  # one design for three fields of view
         save(f"test_w_{fov}fov.png", [(59, 59, 61, 61), (56 - far, 58, 60 - far, 62), (60 + far, 58, 64 + far, 62)])
 
@@ -761,7 +772,17 @@ def test_start(cp, picker, tmp):
                 im = cp.make_variant(im.resize((120 * zoom, 120 * zoom), Image.NEAREST), None, outline=rim)
                 if (got := cp.analyse(im)["kind"]) != kind:
                     wrong.append(f"{kind} x{zoom} Rand {rim}: {got}")
-    check("jede Form landet in ihrem Reiter", not wrong and list(forms) == cp.TABS, "; ".join(wrong))
+    check("jede Form landet in ihrem Reiter", not wrong and list(forms) == [k for k in cp.TABS if k not in ("OS", "Animated")], "; ".join(wrong))
+    check("os_-Dateien haben ihren eigenen Reiter", [t["name"] for t in picker.tiles if t["kind"] == "OS" and t["name"] == "os_test.png"] == ["os_test.png"]
+          and all((t["kind"] == "OS") == (t["name"].lower().startswith("os_") and t["kind"] != "Animated") for t in picker.tiles))
+    check("animierte GIFs haben ihren eigenen Reiter", [t["kind"] for t in picker.tiles if t["name"] == "anim_moving_by_tester.gif"] == ["Animated"])
+    from PIL import Image as _Im
+    import io as _io
+    name, pink = "anim_moving_by_tester.gif", {**cp.PLAIN, "colour": [255, 148, 213], "glow": 4}
+    with _Im.open(_io.BytesIO(picker.picture({"f": name, "box": "128", "z": "3", "s": json.dumps(pink)}))) as im:
+        check("animierte GIFs bewegen sich im Picker", getattr(im, "n_frames", 1) == 3 and im.size == (128, 128), f"{getattr(im, 'n_frames', 1)} Bilder")
+    check("animierte GIFs bleiben beim Einfärben die Original-Datei", picker.realise(name, pink) == name)
+    check("Name nennt den Urheber", cp.crosshair_name(name) == "Moving by tester", cp.crosshair_name(name))
     sizes = {k: sum(t["kind"] == k and t.get("lead", True) and not t["extra"] for t in picker.tiles) for k in cp.TABS}
     check("kein Reiter ist überladen", sum(sizes.values()) < 60 or max(sizes.values()) <= sum(sizes.values()) * 0.4, str(sizes))
     name = picker.tiles[0]["name"]

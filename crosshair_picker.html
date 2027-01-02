@@ -250,12 +250,12 @@
     .tab { padding: 0 9px; }
     #search { flex-basis: 150px; min-width: 100px; }
   }
-  @media (max-width: 1240px) {  /* the tabs get a row of their own: none of them may be cut off */
+  @media (max-width: 1400px) {  /* the tabs get a row of their own: none of them may be cut off */
     #bar { flex-wrap: wrap; height: auto; gap: 8px; padding-top: 12px; padding-bottom: 10px; }
     #tabs { flex: 1 0 100%; gap: 0; }
     #search { margin-left: 0; flex: 1 1 140px; }
   }
-  @media (max-width: 1100px) { .tab { padding: 0 6px; } .tab[data-tab="★"] { width: 28px; } }
+  @media (max-width: 1100px) { .tab { padding: 0 3px; font-size: 12px; } .tab[data-tab="★"] { width: 20px; } }
   @media (max-height: 780px) {
     #view { min-height: 36cqw; }
     #fx { gap: 2px; margin-top: 8px; }
@@ -391,8 +391,8 @@
 const $ = s => document.querySelector(s);
 const enc = encodeURIComponent;
 const PLAIN = {colour: null, name: 'original', glow: 0, strength: 60, outline: 0, glow_colour: null, scale: 100, line: 0, neon: 0};
-const TABS = ['Dots', 'Lines', 'Crosses', 'T / X', 'Circles', 'Patterns', 'Shapes', '★'];
-const TAB_HINT = {Lines: 'Slits and straight lines', Patterns: 'Several dots, e.g. the spread of a weapon', Shapes: 'Chevrons, triangles, brackets and everything else'};
+const TABS = ['Dots', 'Lines', 'Crosses', 'T / X', 'Circles', 'Patterns', 'Shapes', 'OS', 'Animated', '★'];
+const TAB_HINT = {Lines: 'Slits and straight lines', Patterns: 'Several dots, e.g. the spread of a weapon', Shapes: 'Chevrons, triangles, brackets and everything else', OS: 'Art and effects, e.g. for melee: files that start with os_', Animated: 'GIFs that move. They keep their own colours'};
 const FAV = '★';
 const STAR = '<svg viewBox="0 0 16 16" fill="currentColor"><path d="m8 1.6 1.9 4 4.4.5-3.3 3 .9 4.3L8 11.2l-3.9 2.2.9-4.3-3.3-3 4.4-.5z"/></svg>';
 const wide = matchMedia('(min-width: 1800px)');
@@ -712,6 +712,7 @@ function renderTabs() {
     }
   }
   [...box.children].forEach(b => b.classList.toggle('on', !query && b.dataset.tab === tab));
+  for (const k of ['OS', 'Animated']) box.querySelector(`[data-tab=${k}]`).hidden = !S.tiles.some(t => t.kind === k);  // only for those who have some
 }
 
 function shownTiles() {
@@ -818,6 +819,7 @@ function markTiles(list) {
     d.classList.toggle('fav', S.favourites.includes(d.dataset.n));
     if (by && by.length) d.dataset.uses = by.length; else delete d.dataset.uses;
     d.title = plainName(d.dataset.n) + (by && by.length ? `\nUsed by ${by.join(', ')}` : '')
+      + (/\.gif$/i.test(d.dataset.n) ? '\nAnimated: keeps its own colours' : '')
       + '\nClick to use · right-click to remove';
   }
   if (!grid.contains(document.activeElement) || !document.activeElement.classList.contains('t')) {
@@ -1022,7 +1024,7 @@ function nowChip(cell, url, probe) {
 
 const COLOUR_WORDS = /\b(white|weiss|weis|black|schwarz|colou?r(ed)?|red|rot|blue|blau|green|gruen|pink)\b/gi;
 const plainName = n => {  // "maxz_white.png" -> "Maxz", as the picker names it
-  const words = (n || '').replace(/\.[a-z]+$/i, '').replace(/[_-]+/g, ' ').trim();
+  const words = (n || '').replace(/\.[a-z]+$/i, '').replace(/^(os|anim)_/i, '').replace(/[_-]+/g, ' ').trim();
   const t = words.replace(COLOUR_WORDS, '').replace(/\s+/g, ' ').trim() || words;
   return t.charAt(0).toUpperCase() + t.slice(1);
 };

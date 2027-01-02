@@ -142,7 +142,9 @@ DRAWN = 2  # inside generated files; bump when they should be drawn again under 
 EFFECT_CANVAS = 180  # glow numbers mean pixels on an image of this size (outline: pixels on screen)
 # Colour hotkeys step through these.
 COLOUR_CYCLE = [(name, {"colour": list(rgb) if rgb else None, "glow_colour": None}) for name, rgb in COLOURS] + LOOKS
-TABS = ["Dots", "Lines", "Crosses", "T / X", "Circles", "Patterns", "Shapes"]  # by shape, see kind_of
+TABS = ["Dots", "Lines", "Crosses", "T / X", "Circles", "Patterns", "Shapes",  # by shape, see kind_of
+        "OS",  # by name: art and effect crosshairs, files that start with os_
+        "Animated"]  # GIFs that move
 THEMES = ["night", "ocean", "mint", "black", "light"]
 FAV_TAB = "★"
 
@@ -334,6 +336,38 @@ def open_rgba(path):
     with Image.open(path) as im:
         im.seek(0)
         return im.convert("RGBA")
+
+
+@functools.lru_cache(maxsize=512)
+def animated(path, _mtime):
+    """True for a GIF with several pictures: the game plays it. It keeps its own look, because colour
+    and glow need soft edges, which a GIF can't have."""
+    if not path.lower().endswith(".gif"):
+        return False
+    try:
+        with Image.open(path) as im:
+            return getattr(im, "n_frames", 1) > 1
+    except OSError:
+        return False
+
+
+def moving_picture(path, side, box):
+    """An animated GIF for the page: every picture drawn like a still one, all cut to the same square."""
+    with Image.open(path) as im:
+        frames, times = [], []
+        for i in range(im.n_frames):
+            im.seek(i)
+            frame = im.convert("RGBA")
+            frames.append(enlarge(frame, side) if side >= 1.5 * max(frame.size) else on_screen(frame, side))
+            times.append(max(20, im.info.get("duration") or 100))
+    if box:
+        reach = Image.new("L", frames[0].size, 0)
+        for frame in frames:
+            reach = ImageChops.lighter(reach, frame.getchannel("A"))
+        frames = [thumb(frame, box, reach) for frame in frames]
+    buf = io.BytesIO()
+    frames[0].save(buf, "PNG", save_all=True, append_images=frames[1:], duration=times, loop=0, disposal=1, blend=0, compress_level=1)
+    return buf.getvalue()
 
 
 @functools.lru_cache(maxsize=512)
@@ -535,9 +569,9 @@ def save_analysis(files):
         pass  # only makes the next start slower
 
 
-def thumb(im, box):
+def thumb(im, box, reach=None):
     """Square picture around the crosshair's centre: real pixels if it fits, shrunk only if it doesn't."""
-    alpha = np.asarray(im.getchannel("A"))
+    alpha = np.asarray(reach or im.getchannel("A"))  # reach: where any picture of an animation has something
     ys, xs = np.nonzero(alpha > 40)
     if not len(xs):
         return Image.new("RGBA", (box, box), (0, 0, 0, 0))
@@ -897,7 +931,7 @@ COLOUR_WORDS = re.compile(r"\b(white|weiss|weis|black|schwarz|colou?r(ed)?|red|r
 
 def crosshair_name(path):
     """"maxz_white.png" -> "Maxz": a file name for people, without colour words (the colour is set apart)."""
-    words = re.sub(r"[_-]+", " ", Path(path).stem).strip()
+    words = re.sub(r"[_-]+", " ", re.sub(r"^(os|anim)_", "", Path(path).stem, flags=re.I)).strip()
     cleaned = re.sub(r"\s+", " ", COLOUR_WORDS.sub("", words)).strip()
     words = cleaned or words
     return words[:1].upper() + words[1:]
@@ -1084,6 +1118,9 @@ class Picker:
         for n, f in info.items():
             if "glow" in n.lower():
                 f["shape"] = plain.get(f["solid"], f["shape"])
+            moves = animated(str(IMG_DIR / n), f["v"])
+            if moves or n.lower().startswith("os_"):  # never folded together: animations may start alike
+                f["kind"], f["shape"] = "Animated" if moves else "OS", "own:" + n
         self.info = info
         self.members = {}
         for f in info.values():
@@ -1200,7 +1237,10 @@ class Picker:
         return f"{gen['base']} · {label}" if label else gen["base"]
 
     def fit_style(self, base, style):
-        """The largest size is what still fits into the game's square; Line and outline stay where the shape keeps its gaps."""
+        """The largest size is what still fits into the game's square; Line and outline stay where the shape keeps its gaps.
+        Animated ones always keep their own look."""
+        if animated(str(IMG_DIR / base), self.file_version(base)):
+            return dict(PLAIN)
         scale = min(style["scale"], self.info.get(base, {}).get("max_scale", 300))
         line = style.get("line") or 0
         if line:  # only then: every tile preview comes through here, so only the one setting is checked
@@ -1412,6 +1452,9 @@ class Picker:
                 styles = {iid: clean or self.style_of(iid) for iid in rows}
             try:
                 self.write_changes({iid: self.realise(base or self.base_of(iid), styles[iid]) for iid in rows})
+                still = [iid for iid in rows if not is_plain(styles[iid]) and animated(str(IMG_DIR / self.base_of(iid)), self.file_version(self.base_of(iid)))]
+                if still and len(still) == len(rows):
+                    self.message = f"{crosshair_name(self.base_of(rows[0]))} is animated: it keeps its own colours. " + self.reload_hint()
             except PermissionError as err:
                 raise UserError(NOT_WRITABLE) from err
             except (OSError, ValueError) as err:
@@ -1482,7 +1525,14 @@ class Picker:
                     while target.exists():
                         target = folder / f"{stem} ({k}){target.suffix}"
                         k += 1
-                    (IMG_DIR / n).replace(target)
+                    for wait in (0.05, 0.1, 0.2, 0.4, 0):  # the page may just be loading the picture
+                        try:
+                            (IMG_DIR / n).replace(target)
+                            break
+                        except PermissionError:
+                            if not wait:
+                                raise
+                            time.sleep(wait)
                     moved.append((target, IMG_DIR / n))
             except OSError as err:  # all or nothing: put back what was moved already
                 for gone, home in reversed(moved):
@@ -1740,6 +1790,8 @@ class Picker:
         mtime = path.stat().st_mtime_ns
 
         def make():
+            if animated(str(path), mtime):
+                return moving_picture(path, self.side * zoom, box)
             # same order as realise(): what is shown here is what the game gets.
             # Tiles (zoom 2, 3) are drawn at that many times the game's size from the original
             # picture, with edge and line widths scaled along, so they stay smooth instead of blocky.
